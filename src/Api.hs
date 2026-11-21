@@ -43,17 +43,10 @@ data Auth = Auth
   deriving (Show)
 
 data IguanaSession = IguanaSession
-  { iguanaSessionId :: Text,
+  { sessionId :: Text,
     cookies :: Text
   }
-  deriving (Show, Generic)
-
-
-instance FromJSON IguanaSession where
-  parseJSON = withObject "IguanaSession" $ \o -> do
-    iguanaSessionId <- o .: "sessionId"
-    cookies <- o .: "cookies"
-    pure $ IguanaSession {..}
+  deriving (Show, Generic, FromJSON)
 
 -- | Actually, we deserialize the Item query as Value to keep the complete
 -- output payload on disk, if we would like to edit the display and use more

@@ -1,20 +1,23 @@
-{-# OPTIONS -Wall #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE NamedFieldPuns #-}
+{-# OPTIONS -Wall #-}
+{-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PartialTypeSignatures #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE ViewPatterns #-}
-{-# LANGUAGE TupleSections #-}
 
 module ApiXmlXhr where
 
 import Api
+import ApiRequest
 import Books
 import Control.Concurrent.STM
+import Control.Monad.Fix (MonadFix)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Aeson
 import Data.Aeson.Types (Pair)
@@ -27,15 +30,13 @@ import Data.Time
 import GHC.IO (unsafePerformIO)
 import Language.Javascript.JSaddle (MonadJSM)
 import Reflex.Dom.Core
-import ApiRequest
-import Control.Monad.Fix (MonadFix)
 
 -- TODOS
 -- - restore the logs
 -- - restore the "caching" of the sessionid/credential steps
 -- - Cleanup the mess generated during the transition from IO to reflex XHR
 
-refreshBook :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m,  Adjustable t m, PostBuild t m, MonadHold t m) => p -> Event t User -> m (Event t (Either Text (UTCTime, [Book])))
+refreshBook :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => p -> Event t User -> m (Event t (Either Text (UTCTime, [Book])))
 refreshBook pushLog userEvent = do
   refreshBooks userEvent
 
@@ -50,7 +51,7 @@ authsVar = unsafePerformIO $ newTVarIO mempty
 
 data SessionStatus = NoSession | GettingSession | AvailableSession IguanaSession
 
-getAuth :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m,  Adjustable t m, PostBuild t m, MonadHold t m) => Event t User -> m (Event t Auth)
+getAuth :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => Event t User -> m (Event t Auth)
 getAuth eUser = do
   let eCredential = fmap credential eUser
 
@@ -72,7 +73,7 @@ getAuth eUser = do
 
 refreshBooks ::
   forall t m.
-  (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m,  Adjustable t m, PostBuild t m, MonadHold t m) =>
+  (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) =>
   Event t User ->
   m (Event t (Either Text (UTCTime, [Book])))
 refreshBooks eUser = do
@@ -103,16 +104,20 @@ refreshBooks eUser = do
   d1 <- holdDyn Nothing (Just <$> eResult)
   d2 <- holdDyn Nothing (Just <$> eReservation)
   let dCombined = zipDynWith (\xs ys -> (xs, ys)) d1 d2
-  let res = fmapMaybe id $ updated $ dCombined <&> \(e1, e2) -> do
-                r <- e1
-                r' <- e2
-                pure (r <> r')
+  let res =
+        fmapMaybe id $
+          updated $
+            dCombined <&> \(e1, e2) -> do
+              r <- e1
+              r' <- e2
+              pure (r <> r')
 
-  eResultWithTime <- performEvent (res <&> \items -> do
-     curTime <- liftIO getCurrentTime
-     pure (curTime, items)
-     )
-
+  eResultWithTime <-
+    performEvent
+      ( res <&> \items -> do
+          curTime <- liftIO getCurrentTime
+          pure (curTime, items)
+      )
 
   pure $
     eResultWithTime <&> \(refreshTime, items) ->
@@ -130,7 +135,7 @@ getLoan' Auth {..} triggerEvent = do
           $> iguanaRequest'
             iguanaSession
             "user/loans"
-            [ "sessionId" .= sessionId session,
+            [ "sessionId" .= session.sessionId,
               -- Note: most of these keys appears in the query I reverse
               -- engineered. I'm too lazy to try to remove some of them.
               "LocationProfile" .= ("" :: Text),
@@ -156,7 +161,7 @@ getReservation Auth {..} triggerEvent = do
           $> iguanaRequest'
             iguanaSession
             "user/reservations"
-            [ "sessionId" .= sessionId session,
+            [ "sessionId" .= session.sessionId,
               -- Note: most of these keys appears in the query I reverse
               -- engineered. I'm too lazy to try to remove some of them.
               "LocationProfile" .= ("" :: Text),
@@ -176,12 +181,12 @@ getReservation Auth {..} triggerEvent = do
 
 renewBook ::
   (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m, DomBuilder t m, MonadFix m, MonadSample t (Performable m)) =>
-    -- | Log mecanism
-    (Text -> IO ())
-    -- | An event with current book and user I want to renew
-    -> Event t (Book, User)
-    -- | Output book
-    -> m (Event t (Either Text Book))
+  -- | Log mecanism
+  (Text -> IO ()) ->
+  -- | An event with current book and user I want to renew
+  Event t (Book, User) ->
+  -- | Output book
+  m (Event t (Either Text Book))
 renewBook pushLog eBookUser = do
   dBookUser <- holdDyn (error "not yet") eBookUser
   eAuth <- getAuth (snd <$> eBookUser)
@@ -197,23 +202,25 @@ renewBook pushLog eBookUser = do
               fmap (book,) <$> refreshLoan auth book ePostBuild
           )
           eAuth
-  pure $ eResult <&> \(book, res) -> case res of
-       [RenewResponse {success = False, refusalReason}] -> Left refusalReason
-       [RenewResponse {success = True, dueDate = newDueDate}] -> Right (let Book {..} = book in Book {status = DueAt newDueDate, ..})
-       _ -> (Left "Unknown error, see log")
+  pure $
+    eResult <&> \(book, res) -> case res of
+      [RenewResponse {success = False, refusalReason}] -> Left refusalReason
+      [RenewResponse {success = True, dueDate = newDueDate}] -> Right (let Book {..} = book in Book {status = DueAt newDueDate, ..})
+      _ -> (Left "Unknown error, see log")
 
-refreshLoan :: 
-
-
+refreshLoan ::
   (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m) => Auth -> Book -> Event t a -> (m (Event t [RenewResponse]))
 refreshLoan Auth {..} Book {..} triggerEvent = do
   responseEvent <-
     performRequestAsync
-      ( triggerEvent $>
-    iguanaRequest' iguanaSession "user/renewal" 
-      [ "sessionId" .= sessionId session,
-        "items" .= barcode
-      ])
+      ( triggerEvent
+          $> iguanaRequest'
+            iguanaSession
+            "user/renewal"
+            [ "sessionId" .= session.sessionId,
+              "items" .= barcode
+            ]
+      )
 
   pure $
     fmap
@@ -257,12 +264,13 @@ getLogin' iguanaSession Credential {..} triggerEvent = do
 
 iguanaRequest' :: IguanaSession -> Text -> [Pair] -> XhrRequest Text
 iguanaRequest' IguanaSession {..} method payload = do
-        postJson iguana_root $
-          object ["payload" .= object ["request" .= object payload],
-                  "sessionId" .= iguanaSessionId,
-                  "cookies" .= cookies,
-                  "method" .= method
-                 ]
+  postJson iguana_root $
+    object
+      [ "payload" .= object ["request" .= object payload],
+        "sessionId" .= sessionId,
+        "cookies" .= cookies,
+        "method" .= method
+      ]
 
 getIguanaSession' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Event t b -> m (Event t (Maybe IguanaSession))
 getIguanaSession' triggerEvent = do
