@@ -71,7 +71,7 @@ executable st-paul-books
     build-depends:
         base,
         reflex-dom-core, text, aeson, time, bytestring, jsaddle, containers, stm, lens,
-         jsaddle-warp
+         jsaddle-warp, aeson-pretty
 
     if !arch(javascript)
         build-depends: wai, websockets, wai-app-static, warp

@@ -4,6 +4,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedLists #-}
+{-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PartialTypeSignatures #-}
 {-# LANGUAGE PatternSynonyms #-}
@@ -26,6 +27,7 @@ import Control.Monad (join, void)
 import Control.Monad.Fix (MonadFix)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Aeson
+import Data.Aeson.Encode.Pretty (encodePretty)
 import Data.Functor (($>), (<&>))
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
@@ -359,6 +361,7 @@ widget = do
                   elAttr "img" ("src" =: cover book) $ pure ()
                   el "div" $ text $ "author:" <> author book
                   el "div" $ text $ "full title:" <> fullTitle book
+                  el "pre" $ text $ toStrict $ decodeUtf8 $ encodePretty book.originalPayload
 
                   renewE <- button "Renew"
                   pure (renewE $> (book, user))
@@ -451,8 +454,7 @@ settingsPanel settingsDyn = do
           <$> textAreaElement
             ( def
                 & textAreaElementConfig_initialValue
-                -- TODO: maybe remove encode pretty ;)
-                .~ (toStrict $ decodeUtf8 $ encode credentials)
+                .~ (toStrict $ decodeUtf8 $ encodePretty credentials)
                 & textAreaElementConfig_elementConfig
                 . elementConfig_initialAttributes
                 .~ []
