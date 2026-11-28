@@ -10,8 +10,8 @@ module ApiRequest where
 import Books
 import Data.Aeson
 import Data.Text
-import GHC.Generics
 import Data.Time (Day)
+import GHC.Generics
 
 data RenewResponse = RenewResponse
   { -- book barcode, useful as an entrypoint
@@ -30,8 +30,8 @@ instance FromJSON RenewResponse where
     barcode <- o .: "barcode"
     successInt <- o .: "success"
     let success = case successInt of
-           (1 :: Int) -> True
-           _ -> False
+          (1 :: Int) -> True
+          _ -> False
     pure $ RenewResponse {..}
 
 data Results x = Results {results :: x}

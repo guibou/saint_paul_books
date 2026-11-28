@@ -5,8 +5,8 @@ import Network.WebSockets
 import Network.Wai.Application.Static
 import Network.Wai.Handler.Warp
 #endif
-import Language.Javascript.JSaddle.Warp
 import Android (widget)
+import Language.Javascript.JSaddle.Warp
 
 #if !defined(javascript_HOST_ARCH)
 main :: IO ()

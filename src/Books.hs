@@ -38,8 +38,7 @@ instance FromJSON JSONBook where
 
 -- | What is actually stored in the book store
 data BookStoreStatus = BookStoreStatus
-  {
-    -- | Number of rented books
+  { -- | Number of rented books
     due :: Int,
     -- | Waiting for reservation
     waiting :: Int,

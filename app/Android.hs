@@ -17,9 +17,11 @@
 
 module Android (widget) where
 
+import Api
 import Api ()
 import ApiXmlXhr
 import Books
+import Control.Lens ((^.))
 import Control.Monad (join, void)
 import Control.Monad.Fix (MonadFix)
 import Control.Monad.IO.Class (MonadIO, liftIO)
@@ -27,7 +29,7 @@ import Data.Aeson
 import Data.Functor (($>), (<&>))
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust, fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -36,12 +38,10 @@ import Data.Text.Lazy.Encoding (decodeUtf8)
 import Data.Text.Read (decimal)
 import Data.Time
 import GHC.Generics
-import Reflex.Dom.Core
-import Webstorage (webStorageDyn)
 import Language.Javascript.JSaddle (liftJSM)
 import Language.Javascript.JSaddle.Object
-import Control.Lens ((^.))
-import Api
+import Reflex.Dom.Core
+import Webstorage (webStorageDyn)
 
 pattern CapacityPerUser :: Int
 pattern CapacityPerUser = 10
@@ -93,7 +93,7 @@ isError :: _
 isError (RefreshError _) = True
 isError _ = False
 
-nerdFontItem :: DomBuilder t m => Text -> m ()
+nerdFontItem :: (DomBuilder t m) => Text -> m ()
 nerdFontItem nfClass = elAttr "i" ("class" =: ("nf " <> nfClass)) $ pure ()
 
 nerdFontButton :: (DomBuilder t m) => Text -> m (Event t ())
@@ -112,7 +112,7 @@ logWithTime pushLog message = do
   time <- getCurrentTime
   pushLog (Text.pack (show time) <> message)
 
-headWidget :: DomBuilder t m => m ()
+headWidget :: (DomBuilder t m) => m ()
 headWidget = do
   elAttr "script" ("src" =: "https://cdn.jsdelivr.net/npm/jsbarcode@3.11.0/dist/JsBarcode.all.min.js") $ pure ()
   elAttr "link" ("rel" =: "stylesheet" <> "href" =: "style.css") $ pure ()
@@ -122,171 +122,185 @@ widget :: _
 widget = do
   mainWidgetWithHead headWidget $
     mdo
-     pb <- getPostBuild
-     now <- liftIO $ getCurrentTime
-     tickE <- tickLossyFrom 1 now pb
-     currentClockE <- performEvent (liftIO getCurrentTime <$ tickE)
-     currentClock <- foldDyn (\now _ -> now) now currentClockE
+      pb <- getPostBuild
+      now <- liftIO $ getCurrentTime
+      tickE <- tickLossyFrom 1 now pb
+      currentClockE <- performEvent (liftIO getCurrentTime <$ tickE)
+      currentClock <- foldDyn (\now _ -> now) now currentClockE
 
-     (eventLog, pushLog) <- newTriggerEvent
-     webStorageSettings <- webStorageDyn "settings" defaultSettings (updated settingsDyn)
-     initSetting <- sample $ current webStorageSettings
-     credentialsUniqDyn <- holdUniqDyn ((credentials) <$> (settingsDyn))
+      (eventLog, pushLog) <- newTriggerEvent
+      webStorageSettings <- webStorageDyn "settings" defaultSettings (updated settingsDyn)
+      initSetting <- sample $ current webStorageSettings
+      credentialsUniqDyn <- holdUniqDyn ((credentials) <$> (settingsDyn))
 
-     settingsDyn <- foldDyn (\f x -> f x) initSetting updateSettings
+      settingsDyn <- foldDyn (\f x -> f x) initSetting updateSettings
 
-     updateSettings <- elDynAttr "div" (settingsDyn <&> \settings -> "style" =: case fontSize settings of
-                        Nothing -> "font-size: 4vw"
-                        -- 4vh means that approximately, each letter will take 4% of the viewport
-                        -- So we can store 25 letters approximately, which is
-                        -- the number of letters in the header (there are 29 +
-                        -- 4 icons). Basically, it fits.
-                        Just pct -> "font-size: " <> tshow (fromIntegral @_ @Double pct / 100 * 4) <> "vw") $ mdo
-      let globalRefreshingStates = join $ fmap distributeListOverDyn ((map (\(x, _, _) -> x) . Map.elems) <$> allBooks')
-      -- Header widget
-      headerE <- el "div" $ do
-        dyn $ flip fmap allBooks $ \books -> do
-          elAttr "div" ("class" =: "header") $ do
-            event <- elAttr "div" ("class" =: "menu") $ mdo
-              es <- el "div" $ do
-                elAttr "a" ("href" =: "#books") $ nerdFontItem "nf-cod-book" <* text "Livres"
-                elAttr "a" ("href" =: "#cards") $ nerdFontItem "nf-fa-id_card" <* text "Cartes"
-                elAttr "a" ("href" =: "#settings") $ nerdFontItem "nf-cod-settings_gear" <* text "Settings"
-                refreshE <- do
-                  (event, _) <- el' "span" $ do
-                    nerdFontItem "nf-md-reload"
-                    text "Reload"
-                  pure $ domEvent Click event
-                pure
-                  refreshE
-              pure es
+      updateSettings <- elDynAttr
+        "div"
+        ( settingsDyn <&> \settings ->
+            "style" =: case fontSize settings of
+              Nothing -> "font-size: 4vw"
+              -- 4vh means that approximately, each letter will take 4% of the viewport
+              -- So we can store 25 letters approximately, which is
+              -- the number of letters in the header (there are 29 +
+              -- 4 icons). Basically, it fits.
+              Just pct -> "font-size: " <> tshow (fromIntegral @_ @Double pct / 100 * 4) <> "vw"
+        )
+        $ mdo
+          let globalRefreshingStates = join $ fmap distributeListOverDyn ((map (\(x, _, _) -> x) . Map.elems) <$> allBooks')
+          -- Header widget
+          headerE <- el "div" $ do
+            dyn $ flip fmap allBooks $ \books -> do
+              elAttr "div" ("class" =: "header") $ do
+                event <- elAttr "div" ("class" =: "menu") $ mdo
+                  es <- el "div" $ do
+                    elAttr "a" ("href" =: "#books") $ nerdFontItem "nf-cod-book" <* text "Livres"
+                    elAttr "a" ("href" =: "#cards") $ nerdFontItem "nf-fa-id_card" <* text "Cartes"
+                    elAttr "a" ("href" =: "#settings") $ nerdFontItem "nf-cod-settings_gear" <* text "Settings"
+                    refreshE <- do
+                      (event, _) <- el' "span" $ do
+                        nerdFontItem "nf-md-reload"
+                        text "Reload"
+                      pure $ domEvent Click event
+                    pure
+                      refreshE
+                  pure es
 
-            case books of
-              [] -> text "No user, add them in the Setting panel"; 
-              _ -> do
-                elAttr "div" ("id" =: "status") $ do
-                          let oldest_update = minimum (map fst books)
-                          let status = foldStatus $ concatMap snd books
+                case books of
+                  [] -> text "No user, add them in the Setting panel"
+                  _ -> do
+                    elAttr "div" ("id" =: "status") $ do
+                      let oldest_update = minimum (map fst books)
+                      let status = foldStatus $ concatMap snd books
 
-                          let capacity = length books * CapacityPerUser
+                      let capacity = length books * CapacityPerUser
 
-                          el "div" $ do
-                            text "Capacity: "
-                            text $ tshow (due status) <> "/" <> tshow capacity
-                            let total_reservation = available status + waiting status
-                            if total_reservation > 0
-                            then do
-                              text "Reservation: "
-                              text $ tshow (available status) <> "/" <> tshow total_reservation
-                            else
-                              pure ()
-                          dyn_ $
-                             globalRefreshingStates <&> \refreshingState ->
-                               if
-                                 | all (== Idle) refreshingState -> do
-                                    el "div" $ do
-                                       text " Refreshed: "
+                      el "div" $ do
+                        text "Capacity: "
+                        text $ tshow (due status) <> "/" <> tshow capacity
+                        let total_reservation = available status + waiting status
+                        if total_reservation > 0
+                          then do
+                            text "Reservation: "
+                            text $ tshow (available status) <> "/" <> tshow total_reservation
+                          else
+                            pure ()
+                      dyn_ $
+                        globalRefreshingStates <&> \refreshingState ->
+                          if
+                            | all (== Idle) refreshingState -> do
+                                el "div" $ do
+                                  text " Refreshed: "
 
-                                       let niceAgeDyn = fromUniqDynamic $ uniqDynamic $ (currentClock <&> \now -> do
-                                             let iguanaAge = now `diffUTCTime` oldest_update
-                                             niceAge iguanaAge
-                                             )
+                                  let niceAgeDyn =
+                                        fromUniqDynamic $
+                                          uniqDynamic $
+                                            ( currentClock <&> \now -> do
+                                                let iguanaAge = now `diffUTCTime` oldest_update
+                                                niceAge iguanaAge
+                                            )
 
-                                       dynText niceAgeDyn
+                                  dynText niceAgeDyn
+                            | any isError refreshingState -> text $ "Error when refreshing, see logs"
+                            | otherwise -> do
+                                el "div"
+                                  $ elAttr
+                                    "progress"
+                                    []
+                                  $ text
+                                    ""
+                                let nb_done = length $ filter (== Idle) refreshingState
+                                el "div" $ do
+                                  text "Refreshing:"
+                                  text $ tshow $ nb_done
+                                  text " / "
+                                  text $ tshow $ length refreshingState
+                    elAttr "div" ("id" =: "renewStatus") $ do
+                      dyn_ $
+                        renewStatus <&> \status -> do
+                          case status of
+                            RenewIdle -> pure ()
+                            Renewing -> do
+                              text "Renewing: "
+                              elAttr "progress" [] $ text ""
+                            RenewError t -> do
+                              text t
+                          pure ()
+                pure event
+          refreshnerdFontButtonE <- switchHold never headerE
 
-                                 | any isError refreshingState -> text $ "Error when refreshing, see logs"
-                                 | otherwise -> do
-                                     el "div" $ elAttr
-                                       "progress"
-                                       []
-                                       $ text
-                                         ""
-                                     let nb_done = length $ filter (== Idle) refreshingState
-                                     el "div" $ do
-                                       text "Refreshing:"
-                                       text $ tshow $ nb_done
-                                       text " / "
-                                       text $ tshow $ length refreshingState
-                elAttr "div" ("id" =: "renewStatus") $ do
-                 dyn_ $ renewStatus <&> \status -> do
-                   case status of
-                     RenewIdle -> pure ()
-                     Renewing -> do 
-                                     text "Renewing: "
-                                     elAttr "progress" [] $ text ""
-                     RenewError t -> do
-                       text t
-                   pure ()
-            pure event
-      refreshnerdFontButtonE <- switchHold never headerE
+          let today = fromUniqDynamic $ uniqDynamic $ utctDay <$> currentClock
 
-      let today = fromUniqDynamic $ uniqDynamic $ utctDay <$> currentClock
+          -- Listing widget
+          let allBooks = join $ fmap distributeListOverDyn $ (map ((\(_, x, _) -> x)) . Map.elems) <$> allBooks'
+          let chevalBooks = join $ fmap distributeListOverDyn $ (fmap (\(a, b, c) -> (,,) <$> a <*> b <*> c) . Map.elems) <$> allBooks'
+          let chevalBooks1 = concatMap (\(rs, (t, books), user) -> (rs,t,user,) <$> books) <$> chevalBooks
 
-      -- Listing widget
-      let allBooks = join $ fmap distributeListOverDyn $ (map ((\(_, x, _) -> x)) . Map.elems) <$> allBooks'
-      let chevalBooks = join $ fmap distributeListOverDyn $ (fmap (\(a, b, c) -> (,,) <$> a <*> b <*> c) . Map.elems) <$> allBooks'
-      let chevalBooks1 = concatMap (\(rs, (t, books), user) -> (rs, t, user, ) <$> books) <$> chevalBooks
+          allBooks' <- elAttr "div" ("id" =: "cards") $ listWithKey (fmap (Map.fromList . map (\u -> (login (credential u), u))) credentialsUniqDyn) $ \login userDyn -> mdo
+            webStorageBooks <- webStorageDyn ("book" <> login) (now, []) (updated booksDyn)
+            initBooks <- sample $ current webStorageBooks
+            booksDyn <-
+              foldDyn
+                (\new _old -> new)
+                initBooks
+                (leftmost [updateBooks, renewBook])
 
-      allBooks' <- elAttr "div" ("id" =: "cards") $ listWithKey (fmap (Map.fromList . map (\u -> (login (credential u), u))) credentialsUniqDyn) $ \login userDyn -> mdo
-        webStorageBooks <- webStorageDyn ("book" <> login) (now, []) (updated booksDyn)
-        initBooks <- sample $ current webStorageBooks
-        booksDyn <- foldDyn (\new _old -> new) initBooks (
-          leftmost [updateBooks, renewBook])
+            let renewBook = attachWithMaybe f (current booksDyn) renewRes
+                f (t, books) renewedBookM = do
+                  case renewedBookM of
+                    Left _ -> Nothing
+                    Right (newBook) -> do
+                      let bookMap = Map.fromList $ do
+                            b <- books
+                            pure (barcode b, b)
 
-        let renewBook = attachWithMaybe f (current booksDyn) renewRes
-            f (t, books) renewedBookM = do
-               case renewedBookM of
-                 Left _ -> Nothing
-                 Right (newBook) -> do
-                   let bookMap = Map.fromList $ do
-                          b <- books
-                          pure (barcode b, b)
+                      -- This is ugly... I'm on the logic for one user, but the
+                      -- event is for multiple users, so I'm checking that the
+                      -- refreshed book is part of the list of known books for
+                      -- this user...
+                      case Map.lookup (barcode newBook) bookMap of
+                        Nothing -> Nothing
+                        Just _ -> do
+                          let newMap = Map.insert (barcode newBook) newBook bookMap
+                          Just (t, Map.elems newMap)
 
-                   -- This is ugly... I'm on the logic for one user, but the
-                   -- event is for multiple users, so I'm checking that the
-                   -- refreshed book is part of the list of known books for
-                   -- this user...
-                   case Map.lookup (barcode newBook) bookMap of
-                     Nothing -> Nothing
-                     Just _ -> do
-                       let 
-                         newMap = Map.insert (barcode newBook) newBook bookMap
-                       Just (t, Map.elems newMap)
+            let latestRefresh = fst <$> booksDyn
+            let shouldAutoRefresh =
+                  attachWith
+                    ( \(latestRefresth, status) now ->
+                        now `diffUTCTime` latestRefresth > RefreshThreshold && status /= Refreshing
+                    )
+                    ((,) <$> current latestRefresh <*> current refreshStatus)
+                    (updated currentClock)
+            let autoRefreshEvent = ffilter (\v -> v) $ shouldAutoRefresh
 
+            let refreshEvent =
+                  leftmost
+                    [ updated userDyn,
+                      tag (current userDyn) refreshnerdFontButtonE,
+                      tag (current userDyn) autoRefreshEvent
+                    ]
+            (fanEither -> (updateError, updateBooks)) <- refreshBook (logWithTime pushLog) refreshEvent
 
-        let latestRefresh = fst <$> booksDyn
-        let shouldAutoRefresh = attachWith (\(latestRefresth, status) now ->
-                         now `diffUTCTime` latestRefresth > RefreshThreshold && status /= Refreshing)
-                           ((,) <$> current latestRefresh <*> current refreshStatus) (updated currentClock)
-        let autoRefreshEvent = ffilter (\v -> v) $ shouldAutoRefresh
+            refreshStatus <-
+              foldDyn (\new _old -> new) Idle $
+                leftmost
+                  [ updateBooks
+                      $> Idle,
+                    RefreshError
+                      <$> updateError,
+                    refreshEvent
+                      $> Refreshing
+                  ]
 
-        let refreshEvent =
-              leftmost
-                [ updated userDyn,
-                  tag (current userDyn) refreshnerdFontButtonE,
-                  tag (current userDyn) autoRefreshEvent
-                ]
-        (fanEither -> (updateError, updateBooks)) <- refreshBook (logWithTime pushLog) refreshEvent
+            el "details" $ do
+              el "summary" $ do
+                dynText (displayName <$> userDyn)
+                text " "
 
-        refreshStatus <-
-          foldDyn (\new _old -> new) Idle $
-            leftmost
-              [ updateBooks
-                  $> Idle,
-                RefreshError
-                  <$> updateError,
-                refreshEvent
-                  $> Refreshing
-              ]
-
-        el "details" $ do
-          el "summary" $ do
-            dynText (displayName <$> userDyn)
-            text " "
-
-            dyn_ $
-              refreshStatus <&> \status -> do
                 dyn_ $
+                  refreshStatus <&> \status -> do
+                    dyn_ $
                       booksDyn <&> \(_, books) -> do
                         let status = foldStatus books
                         text $ tshow $ due status
@@ -294,105 +308,108 @@ widget = do
                         text " "
                         let total_reservation = available status + waiting status
                         if total_reservation > 0
-                        then do
-                          text "Reservation: "
-                          text $ tshow (available status) <> "/" <> tshow total_reservation
-                        else
-                          pure ()
-                case status of
-                  Refreshing -> do
-                    el "progress" $ text ""
-                  RefreshError t -> text t
-                  Idle ->
-                    pure ()
-          el "div" $ do
-             -- I don't really understand, but if there is no delay, the
-             -- barcode is not displayed correctly.
-             -- I will investigate later, but for now, it works simply.
-             b <- getPostBuild
-             b' <- delay 1 b
-             barcodeWidget b' login
+                          then do
+                            text "Reservation: "
+                            text $ tshow (available status) <> "/" <> tshow total_reservation
+                          else
+                            pure ()
+                    case status of
+                      Refreshing -> do
+                        el "progress" $ text ""
+                      RefreshError t -> text t
+                      Idle ->
+                        pure ()
+              el "div" $ do
+                -- I don't really understand, but if there is no delay, the
+                -- barcode is not displayed correctly.
+                -- I will investigate later, but for now, it works simply.
+                b <- getPostBuild
+                b' <- delay 1 b
+                barcodeWidget b' login
 
-          booksDyn <- elAttr "table" ("class" =: "books") $ do
-            -- TODO: the complete block is rebuilt if anything changes, but
-            -- that's fine. Maybe later we could introduce finer grained
-            -- updates, for example, based on barcode
-            void $ simpleList (snd <$> booksDyn) $ \bookDyn ->
-              dyn $
-                ((,) <$> bookDyn <*> userDyn) <&> \(book, user) ->
-                  displayBook user book today
-            pure $ booksDyn
+              booksDyn <- elAttr "table" ("class" =: "books") $ do
+                -- TODO: the complete block is rebuilt if anything changes, but
+                -- that's fine. Maybe later we could introduce finer grained
+                -- updates, for example, based on barcode
+                void $ simpleList (snd <$> booksDyn) $ \bookDyn ->
+                  dyn $
+                    ((,) <$> bookDyn <*> userDyn) <&> \(book, user) ->
+                      displayBook user book today
+                pure $ booksDyn
 
-          pure (refreshStatus, booksDyn, userDyn)
+              pure (refreshStatus, booksDyn, userDyn)
 
-      -- Settings
-      --
-      updateSettings <- elAttr "div" ("id" =: "settings") $ do
-        updateSettings <- settingsPanel settingsDyn
-        el "details" $ do
-          el "summary" $ text "logs"
-          -- Keep only the latest 100 lines of log
-          logDyn <- foldDyn (\x l -> take 100 $ x : l) [] eventLog
-          el "pre" $ dynText (Text.unlines <$> logDyn)
-        pure updateSettings
+          -- Settings
+          --
+          updateSettings <- elAttr "div" ("id" =: "settings") $ do
+            updateSettings <- settingsPanel settingsDyn
+            el "details" $ do
+              el "summary" $ text "logs"
+              -- Keep only the latest 100 lines of log
+              logDyn <- foldDyn (\x l -> take 100 $ x : l) [] eventLog
+              el "pre" $ dynText (Text.unlines <$> logDyn)
+            pure updateSettings
 
-      -- Book details
-      renewE' <- elAttr "div" ("class" =: "details" <> "id" =: "details") $ do
-        dyn $ currentBookM <&> \case
-          Nothing -> pure never
-          Just (book, user) -> do
-            elAttr "img" ("src" =: cover book) $ pure ()
-            el "div" $ text $ "author:" <> author book
-            el "div" $ text $ "full title:" <> fullTitle book
+          -- Book details
+          renewE' <- elAttr "div" ("class" =: "details" <> "id" =: "details") $ do
+            dyn $
+              currentBookM <&> \case
+                Nothing -> pure never
+                Just (book, user) -> do
+                  elAttr "img" ("src" =: cover book) $ pure ()
+                  el "div" $ text $ "author:" <> author book
+                  el "div" $ text $ "full title:" <> fullTitle book
 
-            renewE <- button "Renew"
-            pure (renewE $> (book, user))
-      renewE <- switchHold never renewE'
+                  renewE <- button "Renew"
+                  pure (renewE $> (book, user))
+          renewE <- switchHold never renewE'
 
-      renewStatus <-
-          foldDyn (\new _old -> new) RenewIdle $
-            leftmost
-              [ renewE
-                  $> Renewing,
-                renewRes <&> \case
-                   Left t -> RenewError t
-                   Right _ -> RenewIdle
-              ]
+          renewStatus <-
+            foldDyn (\new _old -> new) RenewIdle $
+              leftmost
+                [ renewE
+                    $> Renewing,
+                  renewRes <&> \case
+                    Left t -> RenewError t
+                    Right _ -> RenewIdle
+                ]
 
-      renewRes <- renewBook pushLog renewE
+          renewRes <- renewBook pushLog renewE
 
-      performEvent_ $ renewRes <&> (\resM -> liftIO $ do
-              case resM of
-                Left err -> pushLog (tshow err)
-                Right _ -> pure ())
+          performEvent_ $
+            renewRes
+              <&> ( \resM -> liftIO $ do
+                      case resM of
+                        Left err -> pushLog (tshow err)
+                        Right _ -> pure ()
+                  )
+          pure ()
+
+          res <- elAttr "table" ("class" =: "books" <> "id" =: "books") $ do
+            listWithKey ((Map.fromList . zip [0 :: Int ..] . sortOn (status . (\(_, _, _, x) -> x))) <$> chevalBooks1) $ \_idx d -> do
+              dyn ((\(_, _, user, book) -> displayBook user book today) <$> d)
+
+          -- Merge all the events together
+          -- Attention, instead of leftmost, which "fixs" the event to the latest,
+          -- we use mergeWith in order to get something which update in time
+          --
+          -- Note: there is still a bug there, I need to understand what is happening
+          let res' = mergeMap <$> updated res
+          res'' <- switchHold never res'
+          let res''' = mergeWith (\a _ -> a) . Map.elems <$> res''
+          res'''' <- switchHold never res'''
+
+          currentBookM <- foldDyn (\new _old -> Just new) Nothing res''''
+
+          pure updateSettings
       pure ()
-
-
-      res <- elAttr "table" ("class" =: "books" <> "id" =: "books") $ do
-          listWithKey ((Map.fromList . zip [0 :: Int ..] . sortOn (status . (\(_, _, _, x) -> x))) <$> chevalBooks1) $ \_idx d -> do
-            dyn ((\(_, _, user, book) -> displayBook user book today) <$> d)
-
-      -- Merge all the events together
-      -- Attention, instead of leftmost, which "fixs" the event to the latest,
-      -- we use mergeWith in order to get something which update in time
-      --
-      -- Note: there is still a bug there, I need to understand what is happening
-      let res' = mergeMap <$> updated res
-      res'' <- switchHold never res'
-      let res''' = mergeWith (\a _ -> a) . Map.elems <$> res''
-      res'''' <- switchHold never res'''
-
-      currentBookM <- foldDyn (\new _old -> Just new) Nothing res''''
-
-      pure updateSettings
-     pure ()
 
 displayBook :: (PostBuild t m, DomBuilder t m, MonadHold t m, MonadFix m, TriggerEvent t m, PerformEvent t m, MonadIO (Performable m)) => User -> Book -> Dynamic t Day -> m _
 displayBook user book today = do
   el "tr" $ do
     selectedBook <- el "td" $ mdo
       (e, _) <- elAttr' "a" ("href" =: ("#details")) $ nerdFontItem "nf-fa-image"
-      
+
       pure (domEvent Click e $> (book, user))
 
     el "td" $ do
@@ -405,7 +422,7 @@ displayBook user book today = do
               | remainingDays > LoanMaxDays `div` 2 = "" :: Text
               | remainingDays > 3 = "late-ok"
               | otherwise = "late-critical"
-        elDynAttr "td" (("class" =:) . colorClass <$> remainingDays) $ dynText $ (( \remainingDays -> tshow remainingDays <> "d") <$> remainingDays)
+        elDynAttr "td" (("class" =:) . colorClass <$> remainingDays) $ dynText $ ((\remainingDays -> tshow remainingDays <> "d") <$> remainingDays)
       Waiting -> do
         el "td" $ text "W"
       Available -> do
@@ -458,7 +475,7 @@ settingsPanel settingsDyn = do
       leftmost
         [ (\v -> \settings -> settings {capacityThreshold = v}) <$> updated capacityThresholdDyn,
           ((\v settings -> settings {loanDayThreshold = v}) <$> updated loanDayThresholdDyn),
-          ((\v settings -> settings { fontSize = Just v}) <$> updated fontSizeDyn),
+          ((\v settings -> settings {fontSize = Just v}) <$> updated fontSizeDyn),
           ( ( \v settings -> case decodeStrict (encodeUtf8 v) of
                 Nothing -> settings
                 Just credentials' -> settings {credentials = credentials'}
@@ -493,22 +510,23 @@ inputNumber defaultValue = mdo
     (updated $ value elem)
 
 -- | Display a barcode code128 on a event
-barcodeWidget :: _ => _ -> _ -> m ()
+barcodeWidget :: (_) => _ -> _ -> m ()
 barcodeWidget event value = do
-     elAttr "div" ("class" =: "barcode-parent") $ do
-            elAttr "canvas" (
-              "class" =: "barcode" <>
-              "jsbarcode-format" =: "code128" <>
-              "jsbarcode-value" =: value <>
-              "jsbarcode-textmargin" =: "0" <>
-              "jsbarcode-fontoptions" =: "bold" <>
-              "jsbarcode-height" =: "40"
-               ) $ pure ()
+  elAttr "div" ("class" =: "barcode-parent") $ do
+    elAttr
+      "canvas"
+      ( "class" =: "barcode"
+          <> "jsbarcode-format" =: "code128"
+          <> "jsbarcode-value" =: value
+          <> "jsbarcode-textmargin" =: "0"
+          <> "jsbarcode-fontoptions" =: "bold"
+          <> "jsbarcode-height" =: "40"
+      )
+      $ pure ()
 
-            let
-                foo = liftJSM $ do
-                   v <- jsg1 ("JsBarcode" :: String) (".barcode" :: String)
-                   _ <- v ^. js0 ("init" :: String)
+    let foo = liftJSM $ do
+          v <- jsg1 ("JsBarcode" :: String) (".barcode" :: String)
+          _ <- v ^. js0 ("init" :: String)
 
-                   pure ()
-            performEvent_ (event $> foo)
+          pure ()
+    performEvent_ (event $> foo)
