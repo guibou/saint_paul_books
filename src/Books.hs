@@ -10,6 +10,7 @@ module Books where
 
 import Data.Aeson
 import Data.Aeson.Types (Parser)
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (Day, defaultTimeLocale)
@@ -27,6 +28,7 @@ data Book = Book
     author :: Text,
     cover :: Text,
     barcode :: Text,
+    shelfmark :: Text,
     originalPayload :: Value
   }
   deriving (Show, Generic, Eq, ToJSON, FromJSON)
@@ -75,6 +77,8 @@ bookFromJSON = withObject "Book" $ \o -> do
   cover <- cleanImage <$> (o .: "image")
   fullTitle <- o .: "title"
   barcode <- o .: "barcode"
+  (fromMaybe "" -> shelfmark) <- o .:? "shelfmark"
+
   let originalPayload = Object o
   pure $ Book {..}
 

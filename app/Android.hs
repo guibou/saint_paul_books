@@ -424,7 +424,9 @@ displayBook user book today = do
       Available -> do
         el "td" $ text "A"
     el "td" $ mdo
-      (e, _) <- elDynAttr' "div" (set <&> \b -> if b then Map.singleton "style" "text-decoration-line: line-through" else []) $ text $ title book
+      (e, _) <- elDynAttr' "div" (set <&> \b -> if b then Map.singleton "style" "text-decoration-line: line-through" else []) $ do
+        text $ title book
+        text $ book.shelfmark
       let click = domEvent Click e
       set <- foldDyn (\_ v -> not v) False click
       pure ()
