@@ -386,20 +386,13 @@ widget = do
           pure ()
 
           res <- elAttr "table" ("class" =: "books" <> "id" =: "books") $ do
-            listWithKey ((Map.fromList . zip [0 :: Int ..] . sortOn (status . (\(_, _, _, x) -> x))) <$> chevalBooks1) $ \_idx d -> do
-              dyn ((\(_, _, user, book) -> displayBook user book today) <$> d)
+            listViewWithKey ((Map.fromList . zip [0 :: Int ..] . sortOn (status . (\(_, _, _, x) -> x))) <$> chevalBooks1) $ \_idx d -> do
+              e <- dyn ((\(_, _, user, book) -> displayBook user book today) <$> d)
+              switchHold never e
 
-          -- Merge all the events together
-          -- Attention, instead of leftmost, which "fixs" the event to the latest,
-          -- we use mergeWith in order to get something which update in time
-          --
-          -- Note: there is still a bug there, I need to understand what is happening
-          let res' = mergeMap <$> updated res
-          res'' <- switchHold never res'
-          let res''' = mergeWith (\a _ -> a) . Map.elems <$> res''
-          res'''' <- switchHold never res'''
-
-          currentBookM <- foldDyn (\new _old -> Just new) Nothing res''''
+          currentBookM <- foldDyn (\new _old -> case Map.toList new of
+                        [(_, x)] -> Just x
+                        _ -> Nothing) Nothing res
 
           pure updateSettings
       pure ()
