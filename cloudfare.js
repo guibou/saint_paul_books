@@ -104,13 +104,10 @@ export default {
       } else if (request.method == "POST") {
         let res = await request.json();
 
-        let url =
-          res.route + "?sessionId=" + res.sessionId + "&method=" + res.method;
-
         let payload = res.payload;
         let cookies = res.cookies;
 
-        let request_iguana = new Request(url, {
+        let request_iguana = new Request(res.route, {
           method: "POST",
           body: JSON.stringify(payload),
           headers: {

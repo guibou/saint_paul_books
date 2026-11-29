@@ -267,10 +267,8 @@ iguanaRequest' IguanaSession {..} method payload = do
   postJson iguana_proxy $
     object
       [ "payload" .= object ["request" .= object payload],
-        "sessionId" .= sessionId,
         "cookies" .= cookies,
-        "method" .= method,
-        "route" .= iguana_json_route
+        "route" .= (iguana_json_route <> "?sessionId=" <> sessionId <> "&method=" <> method)
       ]
 
 getIguanaSession' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Event t b -> m (Event t (Maybe IguanaSession))
