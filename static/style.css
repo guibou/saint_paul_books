@@ -74,3 +74,8 @@
 .barcode {
     width: 70%;
 }
+
+.shelfmark {
+    font-size: 0.8em;
+    color: grey;
+}
