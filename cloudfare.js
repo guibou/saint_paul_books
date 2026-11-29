@@ -11,7 +11,6 @@ export default {
     // The URL for the remote third party API you want to fetch from
     // but does not implement CORS
     const API_URL = "https://mediatheques-saintpaul.re/iguana/www.main.cls";
-    const API_URL2 = "https://mediatheques-saintpaul.re/iguana/Rest.Server.cls";
 
     // The rest of this snippet for the demo page
     function rawHtmlResponse(html) {
@@ -106,7 +105,7 @@ export default {
         let res = await request.json();
 
         let url =
-          API_URL2 + "?sessionId=" + res.sessionId + "&method=" + res.method;
+          res.route + "?sessionId=" + res.sessionId + "&method=" + res.method;
 
         let payload = res.payload;
         let cookies = res.cookies;

@@ -264,17 +264,18 @@ getLogin' iguanaSession Credential {..} triggerEvent = do
 
 iguanaRequest' :: IguanaSession -> Text -> [Pair] -> XhrRequest Text
 iguanaRequest' IguanaSession {..} method payload = do
-  postJson iguana_root $
+  postJson iguana_proxy $
     object
       [ "payload" .= object ["request" .= object payload],
         "sessionId" .= sessionId,
         "cookies" .= cookies,
-        "method" .= method
+        "method" .= method,
+        "route" .= iguana_json_route
       ]
 
 getIguanaSession' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Event t b -> m (Event t (Maybe IguanaSession))
 getIguanaSession' triggerEvent = do
-  let request = XhrRequest "GET" iguana_root def
+  let request = XhrRequest "GET" iguana_proxy def
   response <- performRequestAsync (request <$ triggerEvent)
   pure $ extractIguanaSession <$> response
 
@@ -286,5 +287,9 @@ extractIguanaSession response = do
 --
 -- In the future this could be set as an API parameter so it may query other
 -- iguana libraries
-iguana_root :: Text
-iguana_root = "https://spring-cake-0818.guillaum-bouchard.workers.dev/"
+iguana_proxy :: Text
+iguana_proxy = "https://spring-cake-0818.guillaum-bouchard.workers.dev/"
+
+iguana_json_route :: Text
+iguana_json_route = "https://mediatheques-saintpaul.re/iguana/Rest.Server.cls"
+
