@@ -26,6 +26,7 @@ data Book = Book
     status :: BookStatus,
     author :: Text,
     cover :: Text,
+    link :: Text,
     barcode :: Text,
     shelfmark :: Maybe Text,
     originalPayload :: Value
@@ -77,6 +78,7 @@ bookFromJSON = withObject "Book" $ \o -> do
   fullTitle <- o .: "title"
   barcode <- o .: "barcode"
   shelfmark <- o .:? "shelfmark"
+  link <- o .: "link"
 
   let originalPayload = Object o
   pure $ Book {..}

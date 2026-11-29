@@ -109,9 +109,11 @@ export default {
 
         let request_iguana = new Request(res.route, {
           method: "POST",
-          body: JSON.stringify(payload),
+          body: typeof payload == "string" ? payload : JSON.stringify(payload),
           headers: {
-            "Content-Type": "application/json",
+            "Content-Type": res.contentType,
+            Referer:
+              "Referer: https://mediatheques-saintpaul.re/iguana/www.main.cls?surl=search&p=*'",
             Accept: "*/*",
             Cookie: cookies,
           },

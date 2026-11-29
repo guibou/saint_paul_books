@@ -268,8 +268,49 @@ iguanaRequest' IguanaSession {..} method payload = do
     object
       [ "payload" .= object ["request" .= object payload],
         "cookies" .= cookies,
-        "route" .= (iguana_json_route <> "?sessionId=" <> sessionId <> "&method=" <> method)
+        "route" .= (iguana_json_route <> "?sessionId=" <> sessionId <> "&method=" <> method),
+        "contentType" .= ("application/json" :: Text)
       ]
+
+iguanaBookDetailsRequest :: IguanaSession -> Book -> XhrRequest Text
+iguanaBookDetailsRequest IguanaSession{..} book = do
+  let 
+      bookId = Text.drop 2 book.link
+      payload  = "fu=BibSearch&Application=Bib&RequestType=RecordNumber&Database=2&Request=" <> bookId <> "&TemplateId=Iguana_Full&ExportByTemplate=Full&LinkToWord=1&Language=fre&Profile=Iguana&MetaBorrower=ML.X0000215550&ASRProfile=&Versions=1&Namespace=0&SummaryHoldings=ML%2FBDN%2CML%2FGUI%2CML%2FPLC%2CML%2FSGB%2CML%2FMA%2CML%2FME%2CML%2FMC%2CML%2FBSP%2CML%2FBST%2CML%2FNUM&OrigSearchKey=&SessionCMS=&CspSessionId=" <> sessionId <> "&SIDTKN=" <> sessionId
+  (postJson iguana_proxy $
+    object
+      [ "payload" .= toJSON (payload :: Text),
+        "cookies" .= cookies,
+        "route" .= iguana_xml_route,
+        "contentType" .= ("application/x-www-form-urlencoded" :: Text)
+      ])
+
+
+bookDetails ::
+  (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m, DomBuilder t m, MonadFix m, MonadSample t (Performable m)) =>
+  -- | Log mecanism
+  (Text -> IO ()) ->
+  -- | An event with current book I want details about
+  Event t (Book) ->
+  -- | Output Details (as xml for now)
+  m (Event t (Maybe Text))
+bookDetails pushLog eBook = do
+  eMaybeSession <- getIguanaSession' eBook
+  dBook <- holdDyn (error "not yet") eBook
+  let eSession = fmapMaybe id (eMaybeSession) -- On filtre le Just Session
+
+  fmap switchDyn $
+      widgetHold (return never) $
+        fmap
+          ( \session -> do
+              ePostBuild <- getPostBuild
+              book <- sample (current dBook)
+
+              res <- performRequestAsync (iguanaBookDetailsRequest session book <$ ePostBuild)
+              pure (_xhrResponse_responseText <$> res)
+          )
+          eSession
+
 
 getIguanaSession' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Event t b -> m (Event t (Maybe IguanaSession))
 getIguanaSession' triggerEvent = do
@@ -290,4 +331,7 @@ iguana_proxy = "https://spring-cake-0818.guillaum-bouchard.workers.dev/"
 
 iguana_json_route :: Text
 iguana_json_route = "https://mediatheques-saintpaul.re/iguana/Rest.Server.cls"
+
+iguana_xml_route :: Text
+iguana_xml_route = "https://mediatheques-saintpaul.re/iguana/Proxy.SearchRequest.cls"
 

@@ -29,7 +29,7 @@ import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Aeson
 import Data.Aeson.Encode.Pretty (encodePretty)
 import Data.Functor (($>), (<&>))
-import Data.List (sortOn)
+import Data.List (sortOn, isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
@@ -44,6 +44,7 @@ import Language.Javascript.JSaddle (liftJSM)
 import Language.Javascript.JSaddle.Object
 import Reflex.Dom.Core
 import Webstorage (webStorageDyn)
+import Text.XML.Light
 
 pattern CapacityPerUser :: Int
 pattern CapacityPerUser = 10
@@ -359,9 +360,13 @@ widget = do
                 Nothing -> pure never
                 Just (book, user) -> do
                   elAttr "img" ("src" =: cover book) $ pure ()
+                  pb <- getPostBuild
+                  displayBookDetails (pb $> book)
                   el "div" $ text $ "author:" <> author book
                   el "div" $ text $ "full title:" <> fullTitle book
+                  el "div" $ text $ "link_id:" <> book.link
                   el "pre" $ text $ toStrict $ decodeUtf8 $ encodePretty book.originalPayload
+
 
                   renewE <- button "Renew"
                   pure (renewE $> (book, user))
@@ -529,3 +534,35 @@ barcodeWidget event value = do
 
           pure ()
     performEvent_ (event $> foo)
+
+displayBookDetails bookE= do
+                  eDetails <- bookDetails (\t -> pure ()) bookE
+                  detailsDyn <- holdDyn (Just "nop") eDetails
+                  dyn_ $ detailsDyn <&> (\case
+                          Just t -> do
+                             case parseXMLDoc t of
+                               Nothing   -> text ""
+                               Just root -> el "pre" $
+                                              do
+                                                text (Text.pack serie)
+                                     where
+                                       serie = expandMetadata $ head $ mapMaybe getFullTitleData (findElements (unqual "Element") root)
+
+                                       expandMetadata :: String -> String
+                                       expandMetadata [] = []
+                                       expandMetadata s
+                                         | "#!#" `isPrefixOf` s =
+                                             case Text.breakOn "#!#" (Text.pack $ drop 3 s) of
+                                               (meta, rest) -> extractDisplay (Text.unpack meta) ++ expandMetadata (Text.unpack rest)
+                                         | otherwise = head s : expandMetadata (tail s)
+                                         where
+                                           -- Takes the last segment after '^' (e.g., "Uindex04^demon^Demon" -> "Demon")
+                                           extractDisplay :: String -> String
+                                           extractDisplay = reverse . takeWhile (/= '^') . reverse
+                                       getFullTitleData el = do
+                                         labelEl <- findChild (unqual "Label") el
+                                         if strContent labelEl == "FullSeries"
+                                           then strContent <$> findChild (unqual "Data") el
+                                           else Nothing
+                          Nothing -> text "")
+
