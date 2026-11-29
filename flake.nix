@@ -37,6 +37,9 @@
             with pkgs; [
               cabal-install
               haskellPackages.haskell-language-server
+
+              # To format the cloudfare
+              prettier
             ]
           );
         });
