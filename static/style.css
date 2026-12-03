@@ -79,3 +79,14 @@
     font-size: 0.8em;
     color: grey;
 }
+
+.serie {
+    color: grey;
+}
+.tome {
+    color: darkgrey;
+}
+
+.serie::after {
+    content: ": "
+}

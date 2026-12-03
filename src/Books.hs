@@ -1,6 +1,7 @@
 {-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DuplicateRecordFields #-}
+{-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -10,8 +11,10 @@ module Books where
 
 import Data.Aeson
 import Data.Aeson.Types (Parser)
+import Data.Char (isDigit)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import Data.Text.Read (decimal)
 import Data.Time (Day, defaultTimeLocale)
 import Data.Time.Format (parseTimeM)
 import GHC.Generics
@@ -29,7 +32,9 @@ data Book = Book
     link :: Text,
     barcode :: Text,
     shelfmark :: Maybe Text,
-    originalPayload :: Value
+    originalPayload :: Value,
+    tome :: Maybe Int,
+    serie :: Maybe Text
   }
   deriving (Show, Generic, Eq, ToJSON, FromJSON)
 
@@ -60,7 +65,6 @@ foldStatus = flip foldl' (BookStoreStatus 0 0 0) $ \acc book ->
 -- The ToJSON / FromJSON instances for Book are used for internal API serialization
 bookFromJSON :: Value -> Parser Book
 bookFromJSON = withObject "Book" $ \o -> do
-  title <- cleanTitle <$> o .: "title"
   dueDateM <- o .:? "dueDate"
   status <- case dueDateM of
     Just dueDate -> do
@@ -81,7 +85,10 @@ bookFromJSON = withObject "Book" $ \o -> do
   link <- o .: "link"
 
   let originalPayload = Object o
-  pure $ Book {..}
+
+  let metadata = extractMetadata fullTitle
+
+  pure $ Book {title = metadata.title, tome = metadata.tome, serie = metadata.serie, ..}
 
 cleanDate :: (MonadFail m) => String -> m Day
 cleanDate = parseTimeM False defaultTimeLocale "%Y%m%d"
@@ -91,3 +98,56 @@ cleanTitle = Text.strip . Text.takeWhile (/= '[')
 
 cleanImage :: Text -> Text
 cleanImage t = Text.takeWhile (/= '!') t
+
+data Metadata = Metadata
+  { title :: Text,
+    serie :: Maybe Text,
+    tome :: Maybe Int
+  }
+  deriving (Show, Eq)
+
+-- | Extract the title, serie name and tome name from the "title" object returned by the server
+--
+-- See the unit tests for some examples.
+extractMetadata :: Text -> Metadata
+extractMetadata t = do
+  let -- Note: this could be rewritten with regular expression or megaparsec would be dramatically more readable ;)
+      -- But I'm unsure there is a regular expression haskell lib compatible with javascript.
+      -- The title is of the form:
+      -- title_or_serie [something] : title . tome / author ; misc
+      --
+      -- extract the title or serie
+      (title_or_serie, suffix) = Text.span (/= '[') t
+
+      -- skip the something
+      (_, Text.drop 1 -> suffix') = Text.span (/= ']') suffix
+
+      -- skip whitespaces
+      suffix'' = Text.dropWhile (== ' ') suffix'
+
+      -- Try to parse the title
+      (titleM, next) = case Text.uncons suffix'' of
+        Just (':', rest) ->
+          let (title, rest') = Text.span (\c -> c /= '/' && c /= '.' && c /= ';') rest
+           in (Just title, rest')
+        _ -> (Nothing, suffix'')
+      -- Try to parse the tome
+      (tomeM, _author_misc) = case Text.uncons next of
+        Just ('.', rest) ->
+          let (tome, rest') = Text.span (\c -> c /= '/' && c /= ';') rest
+           in (either (const Nothing) (Just . fst) (decimal (Text.dropAround (not . isDigit) tome)), rest')
+        _ -> (Nothing, next)
+
+  case titleM of
+    Nothing ->
+      Metadata
+        { title = Text.strip title_or_serie,
+          serie = Nothing,
+          tome = tomeM
+        }
+    Just title ->
+      Metadata
+        { title = Text.strip title,
+          serie = Just $ Text.strip title_or_serie,
+          tome = tomeM
+        }
