@@ -25,7 +25,7 @@ import Books
 import Control.Lens ((^.))
 import Control.Monad (join, void)
 import Control.Monad.Fix (MonadFix)
-import Control.Monad.IO.Class (MonadIO, liftIO)
+import Control.Monad.IO.Class (liftIO)
 import Data.Aeson
 import Data.Aeson.Encode.Pretty (encodePretty)
 import Data.Functor (($>), (<&>))
@@ -98,11 +98,6 @@ isError _ = False
 
 nerdFontItem :: (DomBuilder t m) => Text -> m ()
 nerdFontItem nfClass = elAttr "i" ("class" =: ("nf " <> nfClass)) $ pure ()
-
-nerdFontButton :: (DomBuilder t m) => Text -> m (Event t ())
-nerdFontButton nfClass = do
-  (event, _) <- el' "span" $ nerdFontItem nfClass
-  pure $ domEvent Click event
 
 data Visibility = BooksVisibility | SettingsVisibility | CardsVisibility
   deriving (Eq, Show)
@@ -409,7 +404,7 @@ widget = do
           pure updateSettings
       pure ()
 
-displayBook :: (PostBuild t m, DomBuilder t m, MonadHold t m, MonadFix m, TriggerEvent t m, PerformEvent t m, MonadIO (Performable m)) => User -> Book -> Dynamic t Day -> m _
+displayBook :: _ => User -> Book -> Dynamic t Day -> m _
 displayBook user book today = do
   el "tr" $ do
     selectedBook <- el "td" $ mdo
@@ -434,24 +429,45 @@ displayBook user book today = do
         el "td" $ text "A"
     el "td" $ mdo
       (e, _) <- elDynAttr' "div" (set <&> \b -> if b then Map.singleton "style" "text-decoration-line: line-through" else []) $ do
-        case (book.serie, book.tome) of
-          (Nothing, Nothing) -> pure ()
-          (Just serie, Nothing) -> do
-            elAttr "span" ("class" =: "serie") $ do
-              text serie
-          (Just serie, Just tome) -> do
-            elAttr "span" ("class" =: "serie") $ do
-              text serie
-              text " "
-              text (tshow tome)
-          (Nothing, Just tome) -> do
-            elAttr "span" ("class" =: "serie") $ do
-              text (tshow tome)
-        elAttr "span" ("class" =: "title") $ do
-          text book.title
-        case book.shelfmark of
-          Nothing -> pure ()
-          Just shelfmark -> elClass "span" "shelfmark" $ do text shelfmark
+        {-
+        eGetBookSerieTomeData <- case (book.serie, book.tome) of
+          (Just _, Just _) -> pure never
+          _ -> do
+            pb <- getPostBuild
+            e <- getBookDetails (pb $> book)
+            pure $
+              e
+                <&> ( \res -> case res of
+                        Nothing -> (book.serie, book.tome)
+                        -- TODO: this is ugly for now, we do not parse the value here
+                        -- and instead we just decide to push everything in the serie
+                        Just t -> (Just t, Nothing)
+                    )
+        -}
+        let eGetBookSerieTomeData = never
+
+        bookSerieTome <- holdDyn (book.serie, book.tome) eGetBookSerieTomeData
+        dyn_
+          ( bookSerieTome <&> \x -> do
+              case x of
+                (Nothing, Nothing) -> pure ()
+                (Just serie, Nothing) -> do
+                  elAttr "span" ("class" =: "serie") $ do
+                    text serie
+                (Just serie, Just tome) -> do
+                  elAttr "span" ("class" =: "serie") $ do
+                    text serie
+                    text " "
+                    text (tshow tome)
+                (Nothing, Just tome) -> do
+                  elAttr "span" ("class" =: "serie") $ do
+                    text (tshow tome)
+              elAttr "span" ("class" =: "title") $ do
+                text book.title
+              case book.shelfmark of
+                Nothing -> pure ()
+                Just shelfmark -> elClass "span" "shelfmark" $ do text shelfmark
+          )
       let click = domEvent Click e
       set <- foldDyn (\_ v -> not v) False click
       pure ()
@@ -553,36 +569,48 @@ barcodeWidget event value = do
           pure ()
     performEvent_ (event $> foo)
 
+displayBookDetails :: _ => Event t Book -> m ()
 displayBookDetails bookE = do
-  eDetails <- bookDetails (\t -> pure ()) bookE
-  detailsDyn <- holdDyn (Just "nop") eDetails
+  eDetails <- getBookDetails bookE
+  detailsDyn <- holdDyn Nothing eDetails
   dyn_ $
-    detailsDyn
-      <&> ( \case
-              Just t -> do
-                case parseXMLDoc t of
-                  Nothing -> text ""
-                  Just root -> el "pre" $
-                    do
-                      text (Text.pack serie)
-                    where
-                      serie = expandMetadata $ head $ mapMaybe getFullTitleData (findElements (unqual "Element") root)
+    ( detailsDyn
+        <&> ( \t -> case t of
+                Nothing -> pure ()
+                Just t -> el "pre" (text t)
+            )
+    )
 
-                      expandMetadata :: String -> String
-                      expandMetadata [] = []
-                      expandMetadata s
-                        | "#!#" `isPrefixOf` s =
-                            case Text.breakOn "#!#" (Text.pack $ drop 3 s) of
-                              (meta, rest) -> extractDisplay (Text.unpack meta) ++ expandMetadata (Text.unpack rest)
-                        | otherwise = head s : expandMetadata (tail s)
-                        where
-                          -- Takes the last segment after '^' (e.g., "Uindex04^demon^Demon" -> "Demon")
-                          extractDisplay :: String -> String
-                          extractDisplay = reverse . takeWhile (/= '^') . reverse
-                      getFullTitleData el = do
-                        labelEl <- findChild (unqual "Label") el
-                        if strContent labelEl == "FullSeries"
-                          then strContent <$> findChild (unqual "Data") el
-                          else Nothing
-              Nothing -> text ""
-          )
+getBookDetails :: _ => Event t Book -> m (Event t _)
+getBookDetails bookE = do
+  eDetails <- bookDetails (\_t -> pure ()) bookE
+  pure $
+    ( \case
+        Just t -> do
+          case parseXMLDoc t of
+            Nothing -> Nothing
+            Just root -> serie
+              where
+                serie = Text.pack . expandMetadata <$> case (mapMaybe getFullTitleData (findElements (unqual "Element") root)) of
+                    (x:_) -> Just $ x
+                    _ -> Nothing
+
+                expandMetadata :: String -> String
+                expandMetadata [] = []
+                expandMetadata s@(x:xs)
+                  | "#!#" `isPrefixOf` s =
+                      case Text.breakOn "#!#" (Text.pack $ drop 3 s) of
+                        (meta, rest) -> extractDisplay (Text.unpack meta) ++ expandMetadata (Text.unpack rest)
+                  | otherwise = x : expandMetadata xs
+                  where
+                    -- Takes the last segment after '^' (e.g., "Uindex04^demon^Demon" -> "Demon")
+                    extractDisplay :: String -> String
+                    extractDisplay = reverse . takeWhile (/= '^') . reverse
+                getFullTitleData el = do
+                  labelEl <- findChild (unqual "Label") el
+                  if strContent labelEl == "FullSeries"
+                    then strContent <$> findChild (unqual "Data") el
+                    else Nothing
+        Nothing -> Nothing
+    )
+      <$> eDetails
