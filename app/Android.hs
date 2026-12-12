@@ -45,6 +45,7 @@ import Language.Javascript.JSaddle.Object
 import Reflex.Dom.Core
 import Text.XML.Light
 import Webstorage (webStorageDyn)
+import Data.Map (Map)
 
 pattern CapacityPerUser :: Int
 pattern CapacityPerUser = 10
@@ -232,6 +233,25 @@ widget = do
 
           -- Listing widget
           let allBooks = join $ fmap distributeListOverDyn $ (map ((\(_, x, _) -> x)) . Map.elems) <$> allBooks'
+
+          let bookDetailsDyn = pure mempty
+
+{-
+        eGetBookSerieTomeData <- case (book.serie, book.tome) of
+          (Just _, Just _) -> pure never
+          _ -> do
+            pb <- getPostBuild
+            e <- getBookDetails performIguanaRequest (pb $> book)
+            pure $
+              e
+                <&> ( \res -> case res of
+                        Nothing -> (book.serie, book.tome)
+                        -- TODO: this is ugly for now, we do not parse the value here
+                        -- and instead we just decide to push everything in the serie
+                        Just t -> (Just t, Nothing)
+                    )
+-}
+
           let chevalBooks = join $ fmap distributeListOverDyn $ (fmap (\(a, b, c) -> (,,) <$> a <*> b <*> c) . Map.elems) <$> allBooks'
           let chevalBooks1 = concatMap (\(rs, (t, books), user) -> (rs,t,user,) <$> books) <$> chevalBooks
 
@@ -333,7 +353,7 @@ widget = do
                 void $ simpleList (snd <$> booksDyn) $ \bookDyn ->
                   dyn $
                     ((,) <$> bookDyn <*> userDyn) <&> \(book, user) ->
-                      displayBook user book today
+                      displayBook bookDetailsDyn user book today
                 pure $ booksDyn
 
               pure (refreshStatus, booksDyn, userDyn)
@@ -390,7 +410,7 @@ widget = do
 
           res <- elAttr "table" ("class" =: "books" <> "id" =: "books") $ do
             listViewWithKey ((Map.fromList . zip [0 :: Int ..] . sortOn (status . (\(_, _, _, x) -> x))) <$> chevalBooks1) $ \_idx d -> do
-              e <- dyn ((\(_, _, user, book) -> displayBook user book today) <$> d)
+              e <- dyn ((\(_, _, user, book) -> displayBook bookDetailsDyn user book today) <$> d)
               switchHold never e
 
           currentBookM <-
@@ -405,8 +425,8 @@ widget = do
           pure updateSettings
       pure ()
 
-displayBook :: _ => User -> Book -> Dynamic t Day -> m _
-displayBook user book today = do
+displayBook :: _ => Dynamic t (Map Text (Maybe Text)) -> User -> Book -> Dynamic t Day -> m _
+displayBook bookDetailsDyn user book today = do
   el "tr" $ do
     selectedBook <- el "td" $ mdo
       (e, _) <- elAttr' "a" ("href" =: ("#details")) $ nerdFontItem "nf-fa-image"
@@ -430,24 +450,10 @@ displayBook user book today = do
         el "td" $ text "A"
     el "td" $ mdo
       (e, _) <- elDynAttr' "div" (set <&> \b -> if b then Map.singleton "style" "text-decoration-line: line-through" else []) $ do
-        {-
-        eGetBookSerieTomeData <- case (book.serie, book.tome) of
-          (Just _, Just _) -> pure never
-          _ -> do
-            pb <- getPostBuild
-            e <- getBookDetails (pb $> book)
-            pure $
-              e
-                <&> ( \res -> case res of
-                        Nothing -> (book.serie, book.tome)
-                        -- TODO: this is ugly for now, we do not parse the value here
-                        -- and instead we just decide to push everything in the serie
-                        Just t -> (Just t, Nothing)
-                    )
-        -}
-        let eGetBookSerieTomeData = never
-
-        bookSerieTome <- holdDyn (book.serie, book.tome) eGetBookSerieTomeData
+        let bookSerieTome = bookDetailsDyn <&> \m ->
+                case Map.lookup book.barcode m of
+                  Nothing -> (book.serie, book.tome)
+                  Just t -> (t, Nothing)
         dyn_
           ( bookSerieTome <&> \x -> do
               case x of
