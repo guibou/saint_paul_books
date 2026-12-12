@@ -1,5 +1,11 @@
 @import url("https://www.nerdfonts.com/assets/css/webfont.css");
 
+body {
+  /* Disllow user select, so I wo'nt trigger weird android UI */
+  user-select: none;
+
+}
+
 .late-critical {
     color: red
 }
