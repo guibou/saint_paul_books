@@ -130,6 +130,7 @@ widget = do
       webStorageSettings <- webStorageDyn "settings" defaultSettings (updated settingsDyn)
       initSetting <- sample $ current webStorageSettings
       credentialsUniqDyn <- holdUniqDyn ((credentials) <$> (settingsDyn))
+      performIguanaRequest <- newSessionManager
 
       settingsDyn <- foldDyn (\f x -> f x) initSetting updateSettings
 
@@ -278,7 +279,7 @@ widget = do
                       tag (current userDyn) refreshnerdFontButtonE,
                       tag (current userDyn) autoRefreshEvent
                     ]
-            (fanEither -> (updateError, updateBooks)) <- refreshBook (logWithTime pushLog) refreshEvent
+            (fanEither -> (updateError, updateBooks)) <- refreshBook (logWithTime pushLog) performIguanaRequest refreshEvent
 
             refreshStatus <-
               foldDyn (\new _old -> new) Idle $
@@ -356,7 +357,7 @@ widget = do
                 Just (book, user) -> do
                   elAttr "img" ("src" =: cover book) $ pure ()
                   pb <- getPostBuild
-                  displayBookDetails (pb $> book)
+                  displayBookDetails performIguanaRequest (pb $> book)
                   el "div" $ text $ "author:" <> author book
                   el "div" $ text $ "full title:" <> fullTitle book
                   el "div" $ text $ "link_id:" <> book.link
@@ -376,7 +377,7 @@ widget = do
                     Right _ -> RenewIdle
                 ]
 
-          renewRes <- renewBook pushLog renewE
+          renewRes <- renewBook pushLog performIguanaRequest renewE
 
           performEvent_ $
             renewRes
@@ -569,9 +570,9 @@ barcodeWidget event value = do
           pure ()
     performEvent_ (event $> foo)
 
-displayBookDetails :: _ => Event t Book -> m ()
-displayBookDetails bookE = do
-  eDetails <- getBookDetails bookE
+displayBookDetails :: _ => _ -> Event t Book -> m ()
+displayBookDetails performIguanaRequest bookE = do
+  eDetails <- getBookDetails performIguanaRequest bookE
   detailsDyn <- holdDyn Nothing eDetails
   dyn_ $
     ( detailsDyn
@@ -581,9 +582,9 @@ displayBookDetails bookE = do
             )
     )
 
-getBookDetails :: _ => Event t Book -> m (Event t _)
-getBookDetails bookE = do
-  eDetails <- bookDetails (\_t -> pure ()) bookE
+getBookDetails :: _ => _ -> Event t Book -> m (Event t _)
+getBookDetails performIguanaRequest bookE = do
+  eDetails <- bookDetails (\_t -> pure ()) performIguanaRequest bookE
   pure $
     ( \case
         Just t -> do

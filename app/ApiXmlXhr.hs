@@ -16,57 +16,41 @@ module ApiXmlXhr where
 import Api
 import ApiRequest
 import Books
-import Control.Concurrent.STM
 import Control.Monad.Fix (MonadFix)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Aeson
 import Data.Aeson.Types (Pair)
 import Data.Coerce (coerce)
 import Data.Functor (($>), (<&>))
-import Data.Map.Strict (Map)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time
-import GHC.IO (unsafePerformIO)
 import Language.Javascript.JSaddle (MonadJSM)
-import Reflex.Dom.Core
+import Reflex.Dom.Core hiding (link)
+import Witherable (Filterable(..))
 
 -- TODOS
 -- - restore the logs
 -- - restore the "caching" of the sessionid/credential steps
 -- - Cleanup the mess generated during the transition from IO to reflex XHR
 
-refreshBook :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => p -> Event t User -> m (Event t (Either Text (UTCTime, [Book])))
-refreshBook pushLog userEvent = do
-  refreshBooks pushLog userEvent
+refreshBook :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => p -> PerformIguanaRequest t m -> Event t User -> m (Event t (Either Text (UTCTime, [Book])))
+refreshBook pushLog performIguanaRequest userEvent = do
+  refreshBooks pushLog performIguanaRequest userEvent
 
-{-# NOINLINE sessionVar #-}
-sessionVar :: TVar SessionStatus
-sessionVar = unsafePerformIO $ newTVarIO NoSession
-
--- TODO: funny, I forgot the NOINLINE here, it may be the reason why so much
--- issue happened with authentifications.
-authsVar :: TVar (Map Credential Auth)
-authsVar = unsafePerformIO $ newTVarIO mempty
-
-data SessionStatus = NoSession | GettingSession | AvailableSession IguanaSession
-
-getAuth :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => _ -> Event t User -> m (Event t Auth)
-getAuth pushLog eUser = do
+getAuth :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => _ -> PerformIguanaRequest t m -> Event t User -> m (Event t Auth)
+getAuth _pushLog performIguanaRequest eUser = do
   let eCredential = fmap credential eUser
-
-  eMaybeSession <- getIguanaSession' eCredential
-  let eSession = fmapMaybe id (eMaybeSession) -- On filtre le Just Session
   dCredential <- holdDyn (Credential {login = "nologin", password = "nopassword"}) eCredential
-  let eLoginTrigger = attachPromptlyDynWith (,) dCredential eSession
+  let eLoginTrigger = updated dCredential
 
   eAuth <-
     fmap switchDyn $
       widgetHold (return never) $
         fmap
-          ( \(cred, sess) -> do
+          ( \cred -> do
               ePostBuild <- getPostBuild
-              getLogin' sess cred ePostBuild
+              getLogin' performIguanaRequest cred ePostBuild
           )
           eLoginTrigger
   pure eAuth
@@ -74,11 +58,11 @@ getAuth pushLog eUser = do
 refreshBooks ::
   forall t m.
   (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) =>
-  _ ->
+  _ -> PerformIguanaRequest t m ->
   Event t User ->
   m (Event t (Either Text (UTCTime, [Book])))
-refreshBooks pushLog eUser = do
-  eAuth <- getAuth pushLog eUser
+refreshBooks pushLog performIguanaRequest eUser = do
+  eAuth <- getAuth pushLog performIguanaRequest eUser
 
   eResult <-
     fmap switchDyn $
@@ -86,7 +70,7 @@ refreshBooks pushLog eUser = do
         fmap
           ( \auth -> do
               ePostBuild <- getPostBuild
-              getLoan' auth ePostBuild
+              getLoan' performIguanaRequest auth ePostBuild
           )
           eAuth
 
@@ -96,7 +80,7 @@ refreshBooks pushLog eUser = do
         fmap
           ( \auth -> do
               ePostBuild <- getPostBuild
-              getReservation auth ePostBuild
+              getReservation performIguanaRequest auth ePostBuild
           )
           eAuth
 
@@ -128,12 +112,12 @@ refreshBooks pushLog eUser = do
         Left e -> Left (Text.pack e)
 
 -- | Returns all the book owned by an authenticated user
-getLoan' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Auth -> Event t x -> m (Event t [Data.Aeson.Value])
-getLoan' Auth {..} triggerEvent = do
+getLoan' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => PerformIguanaRequest t m -> Auth -> Event t x -> m (Event t [Data.Aeson.Value])
+getLoan' performIguanaRequest Auth {..} triggerEvent = do
   responseEvent <-
-    performRequestAsync
+    performIguanaRequest
       ( triggerEvent
-          $> iguanaRequest'
+          $> \iguanaSession -> iguanaRequest'
             iguanaSession
             "user/loans"
             [ "sessionId" .= session.sessionId,
@@ -154,12 +138,12 @@ getLoan' Auth {..} triggerEvent = do
       )
       responseEvent
 
-getReservation :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Auth -> Event t a -> m (Event t [Data.Aeson.Value])
-getReservation Auth {..} triggerEvent = do
+getReservation :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => PerformIguanaRequest t m -> Auth -> Event t a -> m (Event t [Data.Aeson.Value])
+getReservation performIguanaRequest Auth {..} triggerEvent = do
   responseEvent <-
-    performRequestAsync
+    performIguanaRequest
       ( triggerEvent
-          $> iguanaRequest'
+          $> \iguanaSession -> iguanaRequest'
             iguanaSession
             "user/reservations"
             [ "sessionId" .= session.sessionId,
@@ -184,13 +168,14 @@ renewBook ::
   (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m, DomBuilder t m, MonadFix m, MonadSample t (Performable m)) =>
   -- | Log mecanism
   (Text -> IO ()) ->
+  PerformIguanaRequest t m -> 
   -- | An event with current book and user I want to renew
   Event t (Book, User) ->
   -- | Output book
   m (Event t (Either Text Book))
-renewBook pushLog eBookUser = do
+renewBook pushLog performIguanaRequest eBookUser = do
   dBookUser <- holdDyn (error "not yet") eBookUser
-  eAuth <- getAuth (snd <$> eBookUser)
+  eAuth <- getAuth pushLog performIguanaRequest (snd <$> eBookUser)
 
   eResult <-
     fmap switchDyn $
@@ -200,7 +185,7 @@ renewBook pushLog eBookUser = do
               ePostBuild <- getPostBuild
               bookUser <- sample (current dBookUser)
               let book = fst bookUser
-              fmap (book,) <$> refreshLoan auth book ePostBuild
+              fmap (book,) <$> refreshLoan performIguanaRequest auth book ePostBuild
           )
           eAuth
   pure $
@@ -210,12 +195,12 @@ renewBook pushLog eBookUser = do
       _ -> (Left "Unknown error, see log")
 
 refreshLoan ::
-  (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m) => Auth -> Book -> Event t a -> (m (Event t [RenewResponse]))
-refreshLoan Auth {..} Book {..} triggerEvent = do
+  (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m) => PerformIguanaRequest t m -> Auth -> Book -> Event t a -> (m (Event t [RenewResponse]))
+refreshLoan performIguanaRequest Auth {..} Book {..} triggerEvent = do
   responseEvent <-
-    performRequestAsync
+    performIguanaRequest
       ( triggerEvent
-          $> iguanaRequest'
+          $> \iguanaSession -> iguanaRequest'
             iguanaSession
             "user/renewal"
             [ "sessionId" .= session.sessionId,
@@ -235,12 +220,12 @@ refreshLoan Auth {..} Book {..} triggerEvent = do
 
 -- | Log to the library. Returns an 'Auth' which is valid for a few time (not
 -- clear how much).
-getLogin' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => IguanaSession -> Credential -> Event t x -> m (Event t Auth)
-getLogin' iguanaSession Credential {..} triggerEvent = do
+getLogin' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => PerformIguanaRequest t m -> Credential -> Event t x -> m (Event t Auth)
+getLogin' performIguanaRequest Credential {..} triggerEvent = do
   res <-
-    performRequestAsync
+    performIguanaRequest
       ( triggerEvent
-          $> iguanaRequest'
+          $> \iguanaSession -> iguanaRequest'
             iguanaSession
             "user/credentials"
             -- Note: most of these keys appears in the query I reverse
@@ -274,47 +259,41 @@ iguanaRequest' IguanaSession {..} method payload = do
       ]
 
 iguanaBookDetailsRequest :: IguanaSession -> Book -> XhrRequest Text
-iguanaBookDetailsRequest IguanaSession{..} book = do
-  let 
-      bookId = Text.drop 2 book.link
-      payload  = "fu=BibSearch&Application=Bib&RequestType=RecordNumber&Database=2&Request=" <> bookId <> "&TemplateId=Iguana_Full&ExportByTemplate=Full&LinkToWord=1&Language=fre&Profile=Iguana&MetaBorrower=ML.X0000215550&ASRProfile=&Versions=1&Namespace=0&SummaryHoldings=ML%2FBDN%2CML%2FGUI%2CML%2FPLC%2CML%2FSGB%2CML%2FMA%2CML%2FME%2CML%2FMC%2CML%2FBSP%2CML%2FBST%2CML%2FNUM&OrigSearchKey=&SessionCMS=&CspSessionId=" <> sessionId <> "&SIDTKN=" <> sessionId
-  (postJson iguana_proxy $
-    object
-      [ "payload" .= toJSON (payload :: Text),
-        "cookies" .= cookies,
-        "route" .= iguana_xml_route,
-        "contentType" .= ("application/x-www-form-urlencoded" :: Text)
-      ])
-
+iguanaBookDetailsRequest IguanaSession {..} book = do
+  let bookId = Text.drop 2 book.link
+      payload = "fu=BibSearch&Application=Bib&RequestType=RecordNumber&Database=2&Request=" <> bookId <> "&TemplateId=Iguana_Full&ExportByTemplate=Full&LinkToWord=1&Language=fre&Profile=Iguana&MetaBorrower=ML.X0000215550&ASRProfile=&Versions=1&Namespace=0&SummaryHoldings=ML%2FBDN%2CML%2FGUI%2CML%2FPLC%2CML%2FSGB%2CML%2FMA%2CML%2FME%2CML%2FMC%2CML%2FBSP%2CML%2FBST%2CML%2FNUM&OrigSearchKey=&SessionCMS=&CspSessionId=" <> sessionId <> "&SIDTKN=" <> sessionId
+  ( postJson iguana_proxy $
+      object
+        [ "payload" .= toJSON (payload :: Text),
+          "cookies" .= cookies,
+          "route" .= iguana_xml_route,
+          "contentType" .= ("application/x-www-form-urlencoded" :: Text)
+        ]
+    )
 
 bookDetails ::
   (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m, DomBuilder t m, MonadFix m, MonadSample t (Performable m)) =>
   -- | Log mecanism
   (Text -> IO ()) ->
+  PerformIguanaRequest t m ->
   -- | An event with current book I want details about
   Event t (Book) ->
   -- | Output Details (as xml for now)
   m (Event t (Maybe Text))
-bookDetails pushLog eBook = do
-  eMaybeSession <- getIguanaSession' eBook
-  dBook <- holdDyn (error "not yet") eBook
-  let eSession = fmapMaybe id (eMaybeSession) -- On filtre le Just Session
-
+bookDetails _pushLog performIguanaRequest eBook = do
   fmap switchDyn $
-      widgetHold (return never) $
-        fmap
-          ( \session -> do
-              ePostBuild <- getPostBuild
-              book <- sample (current dBook)
+    widgetHold (return never) $
+      fmap
+        ( \book -> do
+            ePostBuild <- getPostBuild
 
-              res <- performRequestAsync (iguanaBookDetailsRequest session book <$ ePostBuild)
-              pure (_xhrResponse_responseText <$> res)
-          )
-          eSession
+            res <- performIguanaRequest $ (\session -> iguanaBookDetailsRequest session book) <$ ePostBuild
+            pure (_xhrResponse_responseText <$> res)
+        )
+        eBook
 
-
-getIguanaSession' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Event t b -> m (Event t (Maybe IguanaSession))
-getIguanaSession' triggerEvent = do
+getIguanaSession :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Event t b -> m (Event t (Maybe IguanaSession))
+getIguanaSession triggerEvent = do
   let request = XhrRequest "GET" iguana_proxy def
   response <- performRequestAsync (request <$ triggerEvent)
   pure $ extractIguanaSession <$> response
@@ -336,3 +315,37 @@ iguana_json_route = "https://mediatheques-saintpaul.re/iguana/Rest.Server.cls"
 iguana_xml_route :: Text
 iguana_xml_route = "https://mediatheques-saintpaul.re/iguana/Proxy.SearchRequest.cls"
 
+data SessionStatus = NoSession | GettingSession | AvailableSession IguanaSession
+  deriving (Show)
+
+newSessionManager ::
+  forall m t. _ => 
+  m (PerformIguanaRequest t m)
+newSessionManager = do
+  -- TODO: store in a webstorage
+  pb <- getPostBuild
+  eMaybeSession <- getIguanaSession pb
+
+  let sessionUpdate = AvailableSession <$> (catMaybes eMaybeSession)
+
+  sessionDyn <- holdDyn NoSession sessionUpdate
+
+  -- TODO: handle the initial query (if possible in a lazy way)
+  -- TODO: handle error
+  let performIguanaRequest :: Event t (IguanaSession -> XhrRequest Text) -> m (Event t XhrResponse)
+      performIguanaRequest event = do
+        performRequestAsync
+          ( attachWithMaybe
+              ( \sessionM f -> case sessionM of
+                  AvailableSession session -> Just (f session)
+                  _ -> Nothing
+              )
+              (current sessionDyn)
+              event
+          )
+
+  pure performIguanaRequest
+
+-- | The type of a callback used to enhance a request with the required iguana
+-- credentials
+type PerformIguanaRequest t m = Event t (IguanaSession -> XhrRequest Text) -> m (Event t XhrResponse)

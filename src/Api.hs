@@ -37,7 +37,7 @@ data Session = Session
 
 -- | A complete authenticated session
 data Auth = Auth
-  { iguanaSession :: IguanaSession,
+  { 
     session :: Session
   }
   deriving (Show)
