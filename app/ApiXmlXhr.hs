@@ -38,7 +38,7 @@ import Reflex.Dom.Core
 
 refreshBook :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => p -> Event t User -> m (Event t (Either Text (UTCTime, [Book])))
 refreshBook pushLog userEvent = do
-  refreshBooks userEvent
+  refreshBooks pushLog userEvent
 
 {-# NOINLINE sessionVar #-}
 sessionVar :: TVar SessionStatus
@@ -51,8 +51,8 @@ authsVar = unsafePerformIO $ newTVarIO mempty
 
 data SessionStatus = NoSession | GettingSession | AvailableSession IguanaSession
 
-getAuth :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => Event t User -> m (Event t Auth)
-getAuth eUser = do
+getAuth :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => _ -> Event t User -> m (Event t Auth)
+getAuth pushLog eUser = do
   let eCredential = fmap credential eUser
 
   eMaybeSession <- getIguanaSession' eCredential
@@ -74,10 +74,11 @@ getAuth eUser = do
 refreshBooks ::
   forall t m.
   (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) =>
+  _ ->
   Event t User ->
   m (Event t (Either Text (UTCTime, [Book])))
-refreshBooks eUser = do
-  eAuth <- getAuth eUser
+refreshBooks pushLog eUser = do
+  eAuth <- getAuth pushLog eUser
 
   eResult <-
     fmap switchDyn $
