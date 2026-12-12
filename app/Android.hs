@@ -234,23 +234,32 @@ widget = do
           -- Listing widget
           let allBooks = join $ fmap distributeListOverDyn $ (map ((\(_, x, _) -> x)) . Map.elems) <$> allBooks'
 
-          let bookDetailsDyn = pure mempty
+          -- Update the details for the different book on demand
+          --
+          -- Here I compute which books need the updated details
+          let updateBookDetailsE :: Event _ (Map Text Book)  = attach (current bookDetailsDyn) (updated allBooks) <&> \(details :: Map Text (Maybe Text), books) -> do
+                   let booksWithBarcode = Map.fromList $ do
+                                 book <- concat $ map snd books
+                                 pure (book.barcode, book)
+                   let bookToUpdate = booksWithBarcode `Map.difference` details
+                   bookToUpdate
 
-{-
-        eGetBookSerieTomeData <- case (book.serie, book.tome) of
-          (Just _, Just _) -> pure never
-          _ -> do
-            pb <- getPostBuild
-            e <- getBookDetails performIguanaRequest (pb $> book)
-            pure $
-              e
-                <&> ( \res -> case res of
-                        Nothing -> (book.serie, book.tome)
-                        -- TODO: this is ugly for now, we do not parse the value here
-                        -- and instead we just decide to push everything in the serie
-                        Just t -> (Just t, Nothing)
-                    )
--}
+          updateBookDetails <- holdDyn mempty updateBookDetailsE
+
+          -- Here I'm running the different requests
+          dRespEvents :: Dynamic t (Map Text (Event t (Maybe Text))) <-
+              listWithKey updateBookDetails $ \_k dBook -> do
+                pb <- getPostBuild
+                pb_delayed <- delay 1 pb
+                -- Sample the book at creation time so it fires once per missing key
+                getBookDetails performIguanaRequest (tag (current dBook) pb_delayed)
+
+          let eFetchedBatch = switchDyn (mergeMap <$> dRespEvents)
+
+          -- And there it is a nightmare to sync with webstorage
+          bookDetailsDyn <- webStorageDyn ("details") mempty (updated bookDetailsDynRunning)
+          detailsStart <- sample (current bookDetailsDyn)
+          bookDetailsDynRunning <- foldDyn (<>) detailsStart eFetchedBatch
 
           let chevalBooks = join $ fmap distributeListOverDyn $ (fmap (\(a, b, c) -> (,,) <$> a <*> b <*> c) . Map.elems) <$> allBooks'
           let chevalBooks1 = concatMap (\(rs, (t, books), user) -> (rs,t,user,) <$> books) <$> chevalBooks

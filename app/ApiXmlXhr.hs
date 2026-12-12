@@ -272,7 +272,7 @@ iguanaBookDetailsRequest IguanaSession {..} book = do
     )
 
 bookDetails ::
-  (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m, DomBuilder t m, MonadFix m, MonadSample t (Performable m)) =>
+  _ =>
   -- | Log mecanism
   (Text -> IO ()) ->
   PerformIguanaRequest t m ->
@@ -281,16 +281,9 @@ bookDetails ::
   -- | Output Details (as xml for now)
   m (Event t (Maybe Text))
 bookDetails _pushLog performIguanaRequest eBook = do
-  fmap switchDyn $
-    widgetHold (return never) $
-      fmap
-        ( \book -> do
-            ePostBuild <- getPostBuild
-
-            res <- performIguanaRequest $ (\session -> iguanaBookDetailsRequest session book) <$ ePostBuild
-            pure (_xhrResponse_responseText <$> res)
-        )
-        eBook
+  res <- performIguanaRequest $ ffor eBook $ \book session ->
+    iguanaBookDetailsRequest session book
+  pure (_xhrResponse_responseText <$> res)
 
 getIguanaSession :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Event t b -> m (Event t (Maybe IguanaSession))
 getIguanaSession triggerEvent = do
