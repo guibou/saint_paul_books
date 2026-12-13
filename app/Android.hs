@@ -1,3 +1,4 @@
+{-# OPTIONS -Wall #-}
 {-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE FlexibleContexts #-}
@@ -46,6 +47,8 @@ import Reflex.Dom.Core
 import Text.XML.Light
 import Webstorage (webStorageDyn)
 import Data.Map (Map)
+import Data.Functor.Identity (Identity(..))
+import ApiXmlXhr (PerformIguanaRequests(..))
 
 pattern CapacityPerUser :: Int
 pattern CapacityPerUser = 10
@@ -131,7 +134,8 @@ widget = do
       webStorageSettings <- webStorageDyn "settings" defaultSettings (updated settingsDyn)
       initSetting <- sample $ current webStorageSettings
       credentialsUniqDyn <- holdUniqDyn ((credentials) <$> (settingsDyn))
-      performIguanaRequest <- newSessionManager
+      performIguanaRequests <- newSessionManager
+      let performIguanaRequest = runSingle performIguanaRequests
 
       settingsDyn <- foldDyn (\f x -> f x) initSetting updateSettings
 
@@ -244,17 +248,7 @@ widget = do
                    let bookToUpdate = booksWithBarcode `Map.difference` details
                    bookToUpdate
 
-          updateBookDetails <- holdDyn mempty updateBookDetailsE
-
-          -- Here I'm running the different requests
-          dRespEvents :: Dynamic t (Map Text (Event t (Maybe Text))) <-
-              listWithKey updateBookDetails $ \_k dBook -> do
-                pb <- getPostBuild
-                pb_delayed <- delay 1 pb
-                -- Sample the book at creation time so it fires once per missing key
-                getBookDetails performIguanaRequest (tag (current dBook) pb_delayed)
-
-          let eFetchedBatch = switchDyn (mergeMap <$> dRespEvents)
+          eFetchedBatch <- getBookDetails performIguanaRequests updateBookDetailsE
 
           -- And there it is a nightmare to sync with webstorage
           bookDetailsDyn <- webStorageDyn ("details") mempty (updated bookDetailsDynRunning)
@@ -386,7 +380,7 @@ widget = do
                 Just (book, user) -> do
                   elAttr "img" ("src" =: cover book) $ pure ()
                   pb <- getPostBuild
-                  displayBookDetails performIguanaRequest (pb $> book)
+                  displayBookDetails performIguanaRequests (pb $> book)
                   el "div" $ text $ "author:" <> author book
                   el "div" $ text $ "full title:" <> fullTitle book
                   el "div" $ text $ "link_id:" <> book.link
@@ -586,9 +580,9 @@ barcodeWidget event value = do
     performEvent_ (event $> foo)
 
 displayBookDetails :: _ => _ -> Event t Book -> m ()
-displayBookDetails performIguanaRequest bookE = do
-  eDetails <- getBookDetails performIguanaRequest bookE
-  detailsDyn <- holdDyn Nothing eDetails
+displayBookDetails performIguanaRequests bookE = do
+  eDetails <- getBookDetails performIguanaRequests (Identity <$> bookE)
+  detailsDyn <- holdDyn Nothing (runIdentity <$> eDetails)
   dyn_ $
     ( detailsDyn
         <&> ( \t -> case t of
@@ -597,11 +591,11 @@ displayBookDetails performIguanaRequest bookE = do
             )
     )
 
-getBookDetails :: _ => _ -> Event t Book -> m (Event t _)
-getBookDetails performIguanaRequest bookE = do
-  eDetails <- bookDetails (\_t -> pure ()) performIguanaRequest bookE
+getBookDetails :: _ => PerformIguanaRequests t m -> Event t (f Book) -> m (Event t (f (Maybe Text)))
+getBookDetails performIguanaRequests bookE = do
+  eDetails <- bookDetails (\_t -> pure ()) performIguanaRequests bookE
   pure $
-    ( \case
+    ( fmap (\case
         Just t -> do
           case parseXMLDoc t of
             Nothing -> Nothing
@@ -628,5 +622,5 @@ getBookDetails performIguanaRequest bookE = do
                     then strContent <$> findChild (unqual "Data") el
                     else Nothing
         Nothing -> Nothing
-    )
+    ))
       <$> eDetails

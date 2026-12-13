@@ -10,6 +10,7 @@
 {-# LANGUAGE TupleSections #-}
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE ViewPatterns #-}
+{-# LANGUAGE RankNTypes #-}
 
 module ApiXmlXhr where
 
@@ -28,6 +29,7 @@ import Data.Time
 import Language.Javascript.JSaddle (MonadJSM)
 import Reflex.Dom.Core hiding (link)
 import Witherable (Filterable(..))
+import Data.Functor.Identity (Identity(..))
 
 -- TODOS
 -- - restore the logs
@@ -275,15 +277,15 @@ bookDetails ::
   _ =>
   -- | Log mecanism
   (Text -> IO ()) ->
-  PerformIguanaRequest t m ->
+  PerformIguanaRequests t m ->
   -- | An event with current book I want details about
-  Event t (Book) ->
+  Event t (f Book) ->
   -- | Output Details (as xml for now)
-  m (Event t (Maybe Text))
-bookDetails _pushLog performIguanaRequest eBook = do
-  res <- performIguanaRequest $ ffor eBook $ \book session ->
-    iguanaBookDetailsRequest session book
-  pure (_xhrResponse_responseText <$> res)
+  m (Event t (f (Maybe Text)))
+bookDetails _pushLog performIguanaRequests eBook = do
+  res <- runFunctor performIguanaRequests $ ffor eBook $ \books session ->
+    fmap (iguanaBookDetailsRequest session) books
+  pure (fmap _xhrResponse_responseText <$> res)
 
 getIguanaSession :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => Event t b -> m (Event t (Maybe IguanaSession))
 getIguanaSession triggerEvent = do
@@ -313,7 +315,7 @@ data SessionStatus = NoSession | GettingSession | AvailableSession IguanaSession
 
 newSessionManager ::
   forall m t. _ => 
-  m (PerformIguanaRequest t m)
+  m (PerformIguanaRequests t m)
 newSessionManager = do
   -- TODO: store in a webstorage
   pb <- getPostBuild
@@ -325,9 +327,8 @@ newSessionManager = do
 
   -- TODO: handle the initial query (if possible in a lazy way)
   -- TODO: handle error
-  let performIguanaRequest :: Event t (IguanaSession -> XhrRequest Text) -> m (Event t XhrResponse)
-      performIguanaRequest event = do
-        performRequestAsync
+  pure $ PerformIguanaRequests $ \event -> do
+        performRequestsAsync
           ( attachWithMaybe
               ( \sessionM f -> case sessionM of
                   AvailableSession session -> Just (f session)
@@ -337,8 +338,16 @@ newSessionManager = do
               event
           )
 
-  pure performIguanaRequest
-
 -- | The type of a callback used to enhance a request with the required iguana
 -- credentials
 type PerformIguanaRequest t m = Event t (IguanaSession -> XhrRequest Text) -> m (Event t XhrResponse)
+newtype PerformIguanaRequests t m = PerformIguanaRequests (forall f. Traversable f => Event t (IguanaSession -> f (XhrRequest Text)) -> m (Event t (f XhrResponse)))
+
+runSingle :: _ => PerformIguanaRequests t m -> Event t (IguanaSession -> XhrRequest Text) -> m (Event t XhrResponse)
+runSingle (PerformIguanaRequests f) eTrigger = do
+  e <- f (fmap (\f -> \session -> Identity $ f session) eTrigger)
+  pure (runIdentity <$> e)
+
+runFunctor (PerformIguanaRequests f) eTrigger = do
+  f eTrigger
+  
