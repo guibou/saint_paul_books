@@ -455,8 +455,12 @@ displayBook bookDetailsDyn user book today = do
       (e, _) <- elDynAttr' "div" (set <&> \b -> if b then Map.singleton "style" "text-decoration-line: line-through" else []) $ do
         let bookSerieTome = bookDetailsDyn <&> \m ->
                 case Map.lookup book.barcode m of
-                  Nothing -> (book.serie, book.tome)
-                  Just t -> (t, Nothing)
+                  Just (Just t) -> do
+                    let (prefix, suffix) = Text.breakOnEnd "," t
+                    (Just $ Text.strip (Text.dropEnd 1 prefix), case decimal (Text.strip suffix) of
+                            Right (i, "") -> Just i
+                            _ -> Nothing)
+                  _ -> (book.serie, book.tome)
         dyn_
           ( bookSerieTome <&> \x -> do
               case x of
@@ -467,7 +471,7 @@ displayBook bookDetailsDyn user book today = do
                 (Just serie, Just tome) -> do
                   elAttr "span" ("class" =: "serie") $ do
                     text serie
-                    text " "
+                    text ", "
                     text (tshow tome)
                 (Nothing, Just tome) -> do
                   elAttr "span" ("class" =: "serie") $ do
