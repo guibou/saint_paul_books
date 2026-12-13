@@ -11,6 +11,7 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE RankNTypes #-}
+{-# OPTIONS_GHC -Wno-partial-type-signatures #-}
 
 module ApiXmlXhr where
 
@@ -22,7 +23,7 @@ import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Aeson
 import Data.Aeson.Types (Pair)
 import Data.Coerce (coerce)
-import Data.Functor (($>), (<&>))
+import Data.Functor ((<&>))
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time
@@ -40,7 +41,7 @@ refreshBook :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Ad
 refreshBook pushLog performIguanaRequest userEvent = do
   refreshBooks pushLog performIguanaRequest userEvent
 
-getAuth :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => _ -> PerformIguanaRequest t m -> Event t User -> m (Event t Auth)
+getAuth :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) => p -> PerformIguanaRequest t m -> Event t User -> m (Event t Auth)
 getAuth _pushLog performIguanaRequest eUser = do
   let eCredential = fmap credential eUser
   dCredential <- holdDyn (Credential {login = "nologin", password = "nopassword"}) eCredential
@@ -49,9 +50,9 @@ getAuth _pushLog performIguanaRequest eUser = do
   getLogin' performIguanaRequest eLoginTrigger
 
 refreshBooks ::
-  forall t m.
+  forall t m p.
   (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m, Adjustable t m, PostBuild t m, MonadHold t m) =>
-  _ -> PerformIguanaRequest t m ->
+  p -> PerformIguanaRequest t m ->
   Event t User ->
   m (Event t (Either Text (UTCTime, [Book])))
 refreshBooks pushLog performIguanaRequest eUser = do

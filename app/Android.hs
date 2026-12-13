@@ -48,7 +48,6 @@ import Text.XML.Light
 import Webstorage (webStorageDyn)
 import Data.Map (Map)
 import Data.Functor.Identity (Identity(..))
-import ApiXmlXhr (PerformIguanaRequests(..))
 
 pattern CapacityPerUser :: Int
 pattern CapacityPerUser = 10
@@ -96,7 +95,7 @@ data RenewStatus = Renewing | RenewIdle | RenewError Text
 data RefreshStatus = Refreshing | Idle | RefreshError Text
   deriving (Show, Eq)
 
-isError :: _
+isError :: RefreshStatus -> Bool
 isError (RefreshError _) = True
 isError _ = False
 
