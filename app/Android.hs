@@ -379,8 +379,6 @@ widget = do
                 Nothing -> pure never
                 Just (book, user) -> do
                   elAttr "img" ("src" =: cover book) $ pure ()
-                  pb <- getPostBuild
-                  displayBookDetails performIguanaRequests (pb $> book)
                   el "div" $ text $ "author:" <> author book
                   el "div" $ text $ "full title:" <> fullTitle book
                   el "div" $ text $ "link_id:" <> book.link
