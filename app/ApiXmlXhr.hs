@@ -46,16 +46,7 @@ getAuth _pushLog performIguanaRequest eUser = do
   dCredential <- holdDyn (Credential {login = "nologin", password = "nopassword"}) eCredential
   let eLoginTrigger = updated dCredential
 
-  eAuth <-
-    fmap switchDyn $
-      widgetHold (return never) $
-        fmap
-          ( \cred -> do
-              ePostBuild <- getPostBuild
-              getLogin' performIguanaRequest cred ePostBuild
-          )
-          eLoginTrigger
-  pure eAuth
+  getLogin' performIguanaRequest eLoginTrigger
 
 refreshBooks ::
   forall t m.
@@ -66,25 +57,8 @@ refreshBooks ::
 refreshBooks pushLog performIguanaRequest eUser = do
   eAuth <- getAuth pushLog performIguanaRequest eUser
 
-  eResult <-
-    fmap switchDyn $
-      widgetHold (return never) $
-        fmap
-          ( \auth -> do
-              ePostBuild <- getPostBuild
-              getLoan' performIguanaRequest auth ePostBuild
-          )
-          eAuth
-
-  eReservation <-
-    fmap switchDyn $
-      widgetHold (return never) $
-        fmap
-          ( \auth -> do
-              ePostBuild <- getPostBuild
-              getReservation performIguanaRequest auth ePostBuild
-          )
-          eAuth
+  eResult <- getLoan' performIguanaRequest eAuth
+  eReservation <- getReservation performIguanaRequest eAuth
 
   -- Here, I could use performRequests, but I don't really like the API.
   -- Instead, I'll build a dynamic and filter until we get both results
@@ -114,12 +88,12 @@ refreshBooks pushLog performIguanaRequest eUser = do
         Left e -> Left (Text.pack e)
 
 -- | Returns all the book owned by an authenticated user
-getLoan' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => PerformIguanaRequest t m -> Auth -> Event t x -> m (Event t [Data.Aeson.Value])
-getLoan' performIguanaRequest Auth {..} triggerEvent = do
+getLoan' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => PerformIguanaRequest t m -> Event t Auth -> m (Event t [Data.Aeson.Value])
+getLoan' performIguanaRequest triggerEvent = do
   responseEvent <-
     performIguanaRequest
-      ( triggerEvent
-          $> \iguanaSession -> iguanaRequest'
+      ( ffor triggerEvent
+          $ \Auth{..} -> \iguanaSession -> iguanaRequest'
             iguanaSession
             "user/loans"
             [ "sessionId" .= session.sessionId,
@@ -140,12 +114,12 @@ getLoan' performIguanaRequest Auth {..} triggerEvent = do
       )
       responseEvent
 
-getReservation :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => PerformIguanaRequest t m -> Auth -> Event t a -> m (Event t [Data.Aeson.Value])
-getReservation performIguanaRequest Auth {..} triggerEvent = do
+getReservation :: (MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => PerformIguanaRequest t m -> Event t Auth -> m (Event t [Data.Aeson.Value])
+getReservation performIguanaRequest triggerEvent = do
   responseEvent <-
     performIguanaRequest
-      ( triggerEvent
-          $> \iguanaSession -> iguanaRequest'
+      ( ffor triggerEvent $ \Auth{..} -> do
+           \iguanaSession -> iguanaRequest'
             iguanaSession
             "user/reservations"
             [ "sessionId" .= session.sessionId,
@@ -179,17 +153,9 @@ renewBook pushLog performIguanaRequest eBookUser = do
   dBookUser <- holdDyn (error "not yet") eBookUser
   eAuth <- getAuth pushLog performIguanaRequest (snd <$> eBookUser)
 
-  eResult <-
-    fmap switchDyn $
-      widgetHold (return never) $
-        fmap
-          ( \auth -> do
-              ePostBuild <- getPostBuild
-              bookUser <- sample (current dBookUser)
-              let book = fst bookUser
-              fmap (book,) <$> refreshLoan performIguanaRequest auth book ePostBuild
-          )
-          eAuth
+  eResult' <- refreshLoan performIguanaRequest (attachWith (flip (,)) (fst <$> current dBookUser) eAuth)
+  let eResult = attachWith (\(b, _) res -> (b, res)) (current dBookUser) eResult'
+
   pure $
     eResult <&> \(book, res) -> case res of
       [RenewResponse {success = False, refusalReason}] -> Left refusalReason
@@ -197,12 +163,12 @@ renewBook pushLog performIguanaRequest eBookUser = do
       _ -> (Left "Unknown error, see log")
 
 refreshLoan ::
-  (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m) => PerformIguanaRequest t m -> Auth -> Book -> Event t a -> (m (Event t [RenewResponse]))
-refreshLoan performIguanaRequest Auth {..} Book {..} triggerEvent = do
+  (TriggerEvent t m, PerformEvent t m, MonadIO (Performable m), MonadJSM (Performable m), Adjustable t m, PostBuild t m, MonadHold t m) => PerformIguanaRequest t m -> Event t (Auth, Book) -> m (Event t [RenewResponse])
+refreshLoan performIguanaRequest triggerEvent = do
   responseEvent <-
     performIguanaRequest
-      ( triggerEvent
-          $> \iguanaSession -> iguanaRequest'
+      ( ffor triggerEvent $ \(Auth{..}, Book{..}) ->
+          \iguanaSession -> iguanaRequest'
             iguanaSession
             "user/renewal"
             [ "sessionId" .= session.sessionId,
@@ -222,12 +188,12 @@ refreshLoan performIguanaRequest Auth {..} Book {..} triggerEvent = do
 
 -- | Log to the library. Returns an 'Auth' which is valid for a few time (not
 -- clear how much).
-getLogin' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => PerformIguanaRequest t m -> Credential -> Event t x -> m (Event t Auth)
-getLogin' performIguanaRequest Credential {..} triggerEvent = do
+getLogin' :: (Monad m, MonadJSM (Performable m), PerformEvent t m, TriggerEvent t m) => PerformIguanaRequest t m -> Event t Credential -> m (Event t Auth)
+getLogin' performIguanaRequest triggerEvent = do
   res <-
     performIguanaRequest
-      ( triggerEvent
-          $> \iguanaSession -> iguanaRequest'
+      ( ffor triggerEvent
+          $ \Credential{..} -> \iguanaSession -> iguanaRequest'
             iguanaSession
             "user/credentials"
             -- Note: most of these keys appears in the query I reverse
